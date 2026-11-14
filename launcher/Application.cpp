@@ -1345,24 +1345,6 @@ Cli::ExitCode Application::processCommands(const std::vector<Cli::Command>& cmds
     // - the guard keeps the batch and the command apart.
     m_operationBusy = true;
 
-    // Nested task loops must not admit user edits/deletion through existing GUI windows.
-    QList<QPointer<QWidget>> disabledWindows;
-    if (std::ranges::any_of(cmds, Cli::isHeadlessCommand)) {
-        for (auto* window : QApplication::topLevelWidgets()) {
-            if (window->isEnabled()) {
-                disabledWindows.append(window);
-                window->setEnabled(false);
-            }
-        }
-    }
-    const auto restoreWindows = qScopeGuard([&disabledWindows] {
-        for (const auto& window : disabledWindows) {
-            if (window) {
-                window->setEnabled(true);
-            }
-        }
-    });
-
     // headless command handling (mod management)
     Cli::ExitCode headlessExitCode = Cli::ExitCode::OK;
     bool stopProcessing = false;

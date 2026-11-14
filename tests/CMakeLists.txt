@@ -29,6 +29,7 @@ set(TEST_SOURCES
     # CLI spike
     CliOutput_test.cpp
     CliParser_test.cpp
+    CliApplication_test.cpp
     CliTaskRunner_test.cpp
     CommandUtils_test.cpp
     SettingsCommands_test.cpp
