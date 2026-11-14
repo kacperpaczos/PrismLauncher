@@ -131,27 +131,24 @@ QString resolveIconKey(CommandContext& ctx, const QString& icon, QString* instal
  * here: the components of the instance have to be resolved and the jar of
  * the Minecraft version has to be downloaded.
  */
-ExitCode verifyInstanceFiles(CommandContext& ctx, MinecraftInstance* instance)
+ExitCode verifyInstanceFiles(CommandContext& ctx, MinecraftInstance* instance, const QJsonObject& details = {})
 {
     auto* profile = instance->getPackProfile();
     if (!profile) {
-        return outputError(QStringLiteral("verification_failed"),
-                           QStringLiteral("The instance has no component profile"),
-                           ExitCode::Conflict);
+        return outputError(QStringLiteral("verification_failed"), QStringLiteral("The instance has no component profile"),
+                           ExitCode::Conflict, details);
     }
 
     const auto mcVersion = profile->getComponentVersion(QStringLiteral("net.minecraft"));
     if (mcVersion.isEmpty()) {
-        return outputError(QStringLiteral("verification_failed"),
-                           QStringLiteral("The components of the instance could not be resolved"),
-                           ExitCode::Conflict);
+        return outputError(QStringLiteral("verification_failed"), QStringLiteral("The components of the instance could not be resolved"),
+                           ExitCode::Conflict, details);
     }
 
     auto launch = profile->getProfile();
     if (!launch || launch->getMinecraftVersion().isEmpty()) {
-        return outputError(QStringLiteral("verification_failed"),
-                           QStringLiteral("The launch profile of the instance could not be built"),
-                           ExitCode::Conflict);
+        return outputError(QStringLiteral("verification_failed"), QStringLiteral("The launch profile of the instance could not be built"),
+                           ExitCode::Conflict, details);
     }
 
     // The jar of the Minecraft version is downloaded into the shared library
@@ -163,14 +160,13 @@ ExitCode verifyInstanceFiles(CommandContext& ctx, MinecraftInstance* instance)
         auto* cache = ctx.app.metacache();
         if (!cache) {
             return outputError(QStringLiteral("verification_failed"),
-                               QStringLiteral("The launcher has no cache for the files of the libraries"),
-                               ExitCode::Conflict);
+                               QStringLiteral("The launcher has no cache for the files of the libraries"), ExitCode::Conflict, details);
         }
         const auto entry = cache->resolveEntry(QStringLiteral("libraries"), storage);
         if (!entry || !QFileInfo::exists(entry->getFullPath())) {
             return outputError(QStringLiteral("verification_failed"),
                                QStringLiteral("The files of the Minecraft version '%1' were not downloaded").arg(mcVersion),
-                               ExitCode::Conflict);
+                               ExitCode::Conflict, details);
         }
     }
 
@@ -180,7 +176,7 @@ ExitCode verifyInstanceFiles(CommandContext& ctx, MinecraftInstance* instance)
 /**
  * Download the files of an instance and check that the instance loads.
  */
-ExitCode downloadInstanceFiles(CommandContext& ctx, MinecraftInstance* instance, ExitCode failureCode)
+ExitCode downloadInstanceFiles(CommandContext& ctx, MinecraftInstance* instance, ExitCode failureCode, const QJsonObject& details = {})
 {
     auto task = makeShared<SequentialTask>(QStringLiteral("Download the files of the instance"));
     task->addTask(makeShared<MinecraftLoadAndCheck>(instance, Net::Mode::Online));
@@ -190,7 +186,7 @@ ExitCode downloadInstanceFiles(CommandContext& ctx, MinecraftInstance* instance,
 
     if (auto result = runUnattendedTask(task, g_DownloadTimeoutMs); !result) {
         const auto failure = taskFailure("download_failed", result.error(), failureCode);
-        QJsonObject out;
+        QJsonObject out = details;
         out.insert(QStringLiteral("reason"), result.error().message);
         return outputError(failure.code,
                            QStringLiteral("The files of the instance could not be downloaded: %1").arg(result.error().message),
@@ -200,7 +196,7 @@ ExitCode downloadInstanceFiles(CommandContext& ctx, MinecraftInstance* instance,
     // failures, so the result is verified here: the components of the
     // instance have to be resolved and the files of the instance have to be
     // there.
-    if (auto code = verifyInstanceFiles(ctx, instance); code != ExitCode::OK) {
+    if (auto code = verifyInstanceFiles(ctx, instance, details); code != ExitCode::OK) {
         return code;
     }
     return ExitCode::OK;
@@ -325,10 +321,12 @@ ExitCode runInstanceCommand(CommandContext& ctx, const Cmd::InstanceCreate& cmd)
         task->setDownloadDuringCreation(false);
 
         shared_qobject_ptr<Task> wrapped(instances->wrapInstanceTask(task));
-        if (auto result = runUnattendedTask(wrapped, g_DownloadTimeoutMs); !result) {
+        const auto result = runUnattendedTask(wrapped, g_DownloadTimeoutMs);
+        const QJsonObject decisions{ { "warnings", QJsonArray::fromStringList(wrapped->warnings()) } };
+        if (!result) {
             const auto failure = taskFailure("create_failed", result.error(), ExitCode::Conflict);
             return outputError(failure.code, QStringLiteral("The instance could not be imported: %1").arg(result.error().message),
-                               failure.exitCode);
+                               failure.exitCode, decisions);
         }
 
         instances->loadList();
@@ -338,12 +336,12 @@ ExitCode runInstanceCommand(CommandContext& ctx, const Cmd::InstanceCreate& cmd)
         auto* instance = committedId.isEmpty() ? nullptr : instances->getInstanceById(committedId);
         if (!instance) {
             return outputError(QStringLiteral("create_failed"),
-                               QStringLiteral("The instance was imported, but it could not be found afterwards"),
-                               ExitCode::Generic);
+                               QStringLiteral("The instance was imported, but it could not be found afterwards"), ExitCode::Generic,
+                               decisions);
         }
 
         if (cmd.download) {
-            if (auto code = downloadInstanceFiles(ctx, instance, ExitCode::Conflict); code != ExitCode::OK) {
+            if (auto code = downloadInstanceFiles(ctx, instance, ExitCode::Conflict, decisions); code != ExitCode::OK) {
                 return code;
             }
         }
@@ -352,6 +350,7 @@ ExitCode runInstanceCommand(CommandContext& ctx, const Cmd::InstanceCreate& cmd)
         out.insert(QStringLiteral("name"), instance->name());
         out.insert(QStringLiteral("path"), instance->instanceRoot());
         out.insert(QStringLiteral("imported_from"), source);
+        out.insert("warnings", decisions.value("warnings"));
         if (!installedIcon.isEmpty()) {
             out.insert(QStringLiteral("icon_file"), installedIcon);
         }

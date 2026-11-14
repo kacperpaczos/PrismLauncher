@@ -157,7 +157,7 @@ void FlameCreationTask::executeTask()
         if (!isInteractive()) {
             // A headless run cannot answer the question - the warning is
             // written to the standard error and the import continues.
-            qWarning() << title << ":" << text;
+            logWarning(title + ": " + text);
             createInst();
             return;
         }
@@ -384,7 +384,7 @@ bool FlameCreationTask::promptForUntrustedMods()
     }
 
     if (!isInteractive()) {
-        qWarning() << tr("The imported pack contains untrusted files:") << untrustedMods;
+        logWarning(tr("The imported pack contains untrusted files: %1").arg(untrustedMods.join(", ")));
         return true;
     }
     UntrustedModsDialog dialog{ untrustedMods, m_parent };
@@ -569,6 +569,9 @@ void FlameCreationTask::idResolverSucceeded()
         }
     }
 
+    if (!optionalFiles.empty() && !isInteractive()) {
+        logWarning(tr("Optional files disabled for unattended import: %1").arg(optionalFiles.join(", ")));
+    }
     if (!optionalFiles.empty() && isInteractive()) {
         OptionalModDialog optionalModDialog(m_parent, optionalFiles);
         if (optionalModDialog.exec() == QDialog::Rejected) {

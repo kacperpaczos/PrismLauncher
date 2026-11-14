@@ -129,6 +129,7 @@ void InstanceTask::scheduleToDelete(QWidget* parent, const QDir& dir, const QStr
                 // A headless run cannot answer the question - the saves are
                 // kept, the same way the dialog defaults to "No".
                 m_shouldDeleteSaves = ShouldDeleteSaves::No;
+                logWarning(tr("Kept existing save files during unattended import."));
             }
         }
         if (m_shouldDeleteSaves == ShouldDeleteSaves::No) {

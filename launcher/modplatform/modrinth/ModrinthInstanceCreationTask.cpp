@@ -442,6 +442,9 @@ bool ModrinthCreationTask::parseManifest(const QString& indexPath, std::vector<F
             }
         } else {
             for (auto file : optionalFiles) {
+                if (isUnattended() && setInternalData) {
+                    logWarning(tr("Optional file disabled for unattended import: %1").arg(file.path));
+                }
                 file.path += ".disabled";
                 files.push_back(file);
             }
@@ -504,10 +507,7 @@ bool ModrinthCreationTask::promptForUntrustedMods()
     if (!isInteractive()) {
         // A headless run cannot answer the question - the mods are written to
         // the standard error and the import continues.
-        qWarning() << tr("The modpack contains files that are not hosted on Modrinth:");
-        for (const auto& mod : untrustedMods) {
-            qWarning() << "  " << mod;
-        }
+        logWarning(tr("The modpack contains files not hosted on Modrinth: %1").arg(untrustedMods.join(", ")));
         return true;
     }
 
@@ -566,6 +566,7 @@ void ModrinthCreationTask::finishInstall()
                 changeName = askForChangingInstanceName(m_parent, inst->name(), name()) == InstanceNameChange::ShouldChange;
             } else {
                 changeName = false;
+                logWarning(tr("Kept existing instance name during unattended import: %1").arg(inst->name()));
             }
             if (changeName) {
                 inst->setName(name());

@@ -257,13 +257,16 @@ class CliParserTest : public QObject {
     void test_modrinthImportDefaultsAndDownloadFailure_data()
     {
         QTest::addColumn<bool>("missingDownload");
-        QTest::newRow("optional-default-disabled") << false;
-        QTest::newRow("download-error-one-envelope") << true;
+        QTest::addColumn<bool>("optional");
+        QTest::newRow("optional-default-disabled") << false << true;
+        QTest::newRow("download-error-one-envelope") << true << false;
+        QTest::newRow("optional-download-error-decisions") << true << true;
     }
 
     void test_modrinthImportDefaultsAndDownloadFailure()
     {
         QFETCH(bool, missingDownload);
+        QFETCH(bool, optional);
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
         const QByteArray payload("optional configuration");
@@ -275,7 +278,7 @@ class CliParserTest : public QObject {
         }
         const QJsonObject entry{
             { "path", "config/optional.cfg" },
-            { "env", QJsonObject{ { "client", missingDownload ? "required" : "optional" } } },
+            { "env", QJsonObject{ { "client", optional ? "optional" : "required" } } },
             { "hashes",
               QJsonObject{ { "sha512", QString::fromLatin1(QCryptographicHash::hash(payload, QCryptographicHash::Sha512).toHex()) } } },
             { "downloads", QJsonArray{ QUrl::fromLocalFile(source).toString() } }
@@ -295,6 +298,12 @@ class CliParserTest : public QObject {
         const auto document = QJsonDocument::fromJson(result.out, &parseError);
         QCOMPARE(parseError.error, QJsonParseError::NoError);
         QVERIFY(document.isObject());
+        QVERIFY(document.object().value("warnings").isArray());
+        const auto warnings = document.object().value("warnings").toArray();
+        if (optional) {
+            QVERIFY(!warnings.isEmpty());
+            QVERIFY(warnings.at(0).toString().contains("config/optional.cfg"));
+        }
         if (missingDownload) {
             QCOMPARE(result.exitCode, int(Cli::ExitCode::Conflict));
             QCOMPARE(errorCode(result.out), QString("create_failed"));

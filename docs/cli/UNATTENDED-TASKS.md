@@ -201,3 +201,9 @@ and acceptance, not universal quiescence of all lower-level work.
 Legacy wrappers may finish before all lower-level work drains. Queued callbacks
 and raw instance/model pointers remain outside this contract. A child that accepts
 abort but never finishes stays owned by the runner after Incomplete is returned.
+
+Import responses after task execution include `warnings`, an array of strings
+(empty when there are none), on success and on task/download failure. These
+strings carry optional-file defaults, kept names/saves, untrusted-file notices
+and child warnings through staging, including over IPC. Machine error codes
+remain in `error.code`; warning text is for display and must not be parsed.
