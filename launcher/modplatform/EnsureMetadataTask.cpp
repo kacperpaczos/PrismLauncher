@@ -105,7 +105,8 @@ void EnsureMetadataTask::executeTask()
     }
     setStatus(tr("Checking if resources have metadata..."));
 
-    for (auto* resource : m_resources) {
+    const auto resources = m_resources;
+    for (auto* resource : resources) {
         if (!resource->valid()) {
             qDebug() << "Resource" << resource->name() << "is invalid!";
             emitFail(resource);
@@ -123,6 +124,11 @@ void EnsureMetadataTask::executeTask()
         if (resource->type() == ResourceType::FOLDER) {
             emitReady(resource);
         }
+    }
+
+    if (m_resources.isEmpty()) {
+        emitSucceeded();
+        return;
     }
 
     Task::Ptr versionTask;

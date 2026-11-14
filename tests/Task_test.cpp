@@ -425,6 +425,35 @@ class TaskTest : public QObject {
         QCOMPARE(child->startAttempts, 1);
     }
 
+    void test_filteredMetadataEnrichmentNeedsNoNetwork_data()
+    {
+        QTest::addColumn<bool>("folders");
+        QTest::newRow("already-ready-folders") << true;
+        QTest::newRow("invalid-resources") << false;
+    }
+
+    void test_filteredMetadataEnrichmentNeedsNoNetwork()
+    {
+        QFETCH(bool, folders);
+        QTemporaryDir dir;
+        std::vector<std::unique_ptr<Resource>> owned;
+        QHash<QString, Resource*> resources;
+        for (const auto* name : { "first", "second" }) {
+            const auto path = dir.filePath(name);
+            if (folders)
+                QVERIFY(QDir().mkpath(path));
+            owned.push_back(std::make_unique<Resource>(QFileInfo(path)));
+            resources.insert(name, owned.back().get());
+        }
+        EnsureMetadataTask task(resources, QDir());
+        QSignalSpy ready(&task, &EnsureMetadataTask::metadataReady);
+        QSignalSpy failed(&task, &EnsureMetadataTask::metadataFailed);
+        task.start();
+        QVERIFY(task.wasSuccessful());
+        QCOMPARE(ready.count(), folders ? 2 : 0);
+        QCOMPARE(failed.count(), folders ? 0 : 2);
+    }
+
     void test_emptyMetadataEnrichmentNeedsNoNetwork()
     {
         QHash<QString, Resource*> resources;
