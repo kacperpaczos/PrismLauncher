@@ -665,6 +665,12 @@ void FlameCreationTask::setupDownloadJob()
         }
     }
 
+    startModDownloads(m_filesJob);
+}
+
+void FlameCreationTask::startModDownloads(NetJob::Ptr job)
+{
+    m_filesJob = std::move(job);
     connect(m_filesJob.get(), &NetJob::succeeded, this, [this]() {
         m_filesJob.reset();
         validateOtherResources();
@@ -672,6 +678,10 @@ void FlameCreationTask::setupDownloadJob()
     connect(m_filesJob.get(), &NetJob::failed, this, [this](QString reason) {
         m_filesJob.reset();
         emitFailed(std::move(reason));
+    });
+    connect(m_filesJob.get(), &NetJob::aborted, this, [this] {
+        m_filesJob.reset();
+        emitAborted();
     });
     connect(m_filesJob.get(), &NetJob::progress, this, [this](qint64 current, qint64 total) {
         setDetails(tr("%1 out of %2 complete").arg(current).arg(total));

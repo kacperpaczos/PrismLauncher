@@ -47,7 +47,7 @@
 
 #include "ui/dialogs/BlockedModsDialog.h"
 
-class FlameCreationTask final : public InstanceTask {
+class FlameCreationTask : public InstanceTask {
     Q_OBJECT
 
    public:
@@ -71,11 +71,14 @@ class FlameCreationTask final : public InstanceTask {
     void createInstance();
     void executeTask() override;
 
+   protected:
+    void startModDownloads(NetJob::Ptr job);
+    virtual void validateOtherResources();
+
    private slots:
     void idResolverSucceeded();
     void setupDownloadJob();
     void copyBlockedMods(const QList<BlockedMod>& blockedMods);
-    void validateOtherResources();
     QString getVersionForLoader(const QString& uid, const QString& loaderType, const QString& version, const QString& mcVersion);
     void finishInstall();
 

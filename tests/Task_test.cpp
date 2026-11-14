@@ -27,6 +27,7 @@
 #include "minecraft/mod/tasks/ResourceFolderLoadTask.h"
 #include "minecraft/mod/ResourceFolderModel.h"
 #include "modplatform/EnsureMetadataTask.h"
+#include "modplatform/flame/FlameInstanceCreationTask.h"
 #include "modplatform/modrinth/ModrinthCheckUpdate.h"
 #include "minecraft/update/AssetUpdateTask.h"
 #include "minecraft/update/LibrariesTask.h"
@@ -264,10 +265,81 @@ class JoiningPackProfile : public PackProfile {
     }
 };
 
+class FlamePhaseRequest : public Net::Request {
+   public:
+    explicit FlamePhaseRequest(int outcome) : Net::Request(QUrl("http://localhost/unused")), m_outcome(outcome) {}
+    bool abort() override
+    {
+        emitAborted();
+        return true;
+    }
+
+   protected:
+    void executeTask() override
+    {
+        if (m_outcome == 0)
+            emitFailed("download failed");
+        if (m_outcome == 2)
+            emitSucceeded();
+    }
+
+   private:
+    int m_outcome;
+};
+
+class FlameDownloadPhase : public FlameCreationTask {
+   public:
+    explicit FlameDownloadPhase(NetJob::Ptr job) : FlameCreationTask({}, true, nullptr, nullptr, {}, {}), m_job(job) {}
+    int continuations = 0;
+    void executeTask() override { startModDownloads(m_job); }
+
+   protected:
+    void validateOtherResources() override
+    {
+        ++continuations;
+        emitSucceeded();
+    }
+
+   private:
+    NetJob::Ptr m_job;
+};
+
 class TaskTest : public QObject {
     Q_OBJECT
 
    private slots:
+    void test_flameDownloadTerminalRouting_data()
+    {
+        QTest::addColumn<int>("outcome");
+        QTest::newRow("failed") << 0;
+        QTest::newRow("aborted") << 1;
+        QTest::newRow("succeeded") << 2;
+    }
+
+    void test_flameDownloadTerminalRouting()
+    {
+        QFETCH(int, outcome);
+        auto job = makeShared<NetJob>("Flame phase", nullptr);
+        auto request = makeShared<FlamePhaseRequest>(outcome);
+        QVERIFY(job->addNetAction(request));
+        FlameDownloadPhase task(job);
+        QVERIFY(task.setUnattended(true));
+        QSignalSpy failed(&task, &Task::failed);
+        QSignalSpy aborted(&task, &Task::aborted);
+        QSignalSpy finished(&task, &Task::finished);
+        task.start();
+        if (outcome == 1) {
+            QTRY_VERIFY(request->isRunning());
+            QVERIFY(job->abort());
+        }
+        QTRY_VERIFY(task.isFinished());
+        QCoreApplication::processEvents();
+        QCOMPARE(task.continuations, outcome == 2 ? 1 : 0);
+        QCOMPARE(failed.count(), outcome == 0 ? 1 : 0);
+        QCOMPARE(aborted.count(), outcome == 1 ? 1 : 0);
+        QCOMPARE(finished.count(), 1);
+    }
+
     void test_attendedProfileReloadJoinsUnattendedUpdate()
     {
         QTemporaryDir dir;
