@@ -50,6 +50,13 @@ Server::Server(const QString& name, const QString& address)
 
 Server::Server(nbt::tag_compound& server)
 {
+    auto unknown = std::make_shared<nbt::tag_compound>();
+    for (const auto& [key, value] : server) {
+        if (key != "name" && key != "ip" && key != "icon" && key != "acceptTextures") {
+            unknown->insert(key, nbt::value(value));
+        }
+    }
+    m_unknownTags = std::move(unknown);
     std::string addressStr(server["ip"]);
     m_address = QString::fromUtf8(addressStr.c_str());
 
@@ -73,6 +80,11 @@ Server::Server(nbt::tag_compound& server)
 
 void Server::serialize(nbt::tag_compound& server) const
 {
+    if (m_unknownTags) {
+        for (const auto& [key, value] : *m_unknownTags) {
+            server.insert(key, nbt::value(value));
+        }
+    }
     server.insert("name", m_name.trimmed().toUtf8().toStdString());
     server.insert("ip", m_address.trimmed().toUtf8().toStdString());
     if (m_icon.size()) {

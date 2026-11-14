@@ -58,6 +58,7 @@ struct Server {
     QByteArray m_icon;
 
     // Data - temporary
+    std::shared_ptr<const nbt::tag_compound> m_unknownTags;
     std::optional<int> m_currentPlayers;  // nullopt if not calculated/calculating
 };
 

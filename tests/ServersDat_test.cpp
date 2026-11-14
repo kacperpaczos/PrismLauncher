@@ -183,6 +183,9 @@ class ServersDatTest : public QObject {
             nbt::tag_compound server;
             server.insert("name", std::string("Hypixel"));
             server.insert("ip", std::string("mc.hypixel.net"));
+            nbt::tag_compound extension;
+            extension.insert("value", std::string("keep me"));
+            server.insert("modded", nbt::value(std::move(extension)));
             servers.push_back(std::move(server));
             root.insert("servers", nbt::value(std::move(servers)));
             root.insert("someUnknownTag", std::string("a value"));
@@ -202,7 +205,8 @@ class ServersDatTest : public QObject {
             ServersDat dat(path);
             QCOMPARE(dat.load(), ServersDat::State::Loaded);
             QCOMPARE(dat.servers().size(), 1);
-            dat.add(Server("Second", "example.com:25565"));
+            dat.servers()[0].m_name = "Edited";
+            dat.add(Server("Second", "example.com:25565"), 0);
             QVERIFY(dat.save());
         }
 
@@ -218,13 +222,18 @@ class ServersDatTest : public QObject {
             QVERIFY(pair.second != nullptr);
             QVERIFY(pair.second->has_key("someUnknownTag"));
             QCOMPARE(pair.second->at("someUnknownTag").as<nbt::tag_string>().get(), std::string("a value"));
+            auto& entries = pair.second->at("servers").as<nbt::tag_list>();
+            const auto& edited = entries.at(1).as<nbt::tag_compound>();
+            QCOMPARE(edited.at("name").as<nbt::tag_string>().get(), std::string("Edited"));
+            QVERIFY(edited.has_key("modded"));
+            QCOMPARE(edited.at("modded").as<nbt::tag_compound>().at("value").as<nbt::tag_string>().get(), std::string("keep me"));
         }
 
         // The list itself was changed.
         ServersDat dat(path);
         QCOMPARE(dat.load(), ServersDat::State::Loaded);
         QCOMPARE(dat.servers().size(), 2);
-        QCOMPARE(dat.servers()[1].m_name, QString("Second"));
+        QCOMPARE(dat.servers()[0].m_name, QString("Second"));
     }
 };
 
