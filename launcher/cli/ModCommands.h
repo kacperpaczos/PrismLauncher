@@ -70,6 +70,7 @@ QJsonArray restoreDisabledMods(const QDir& dir, const QList<DisabledModRename>& 
 struct ModUpdateBatchResult {
     Result<void, TaskError> outcome;
     QJsonArray restoreFailures;
+    int completed = 0;
     /// Called only for an unsuccessful outcome.
     CliError failure(QJsonObject details) const;
 };
@@ -79,7 +80,8 @@ ModUpdateBatchResult runModUpdateBatch(Task::Ptr batch,
                                        const QDir& dir,
                                        const QList<DisabledModRename>& renames,
                                        int timeoutMs,
-                                       int gracePeriodMs = 5000);
+                                       int gracePeriodMs = 5000,
+                                       const QList<Task::Ptr>& children = {});
 
 ExitCode runModCommand(CommandContext& ctx, const Cmd::ModList& cmd);
 ExitCode runModCommand(CommandContext& ctx, const Cmd::ModSearch& cmd);

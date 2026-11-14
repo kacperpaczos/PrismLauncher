@@ -884,6 +884,7 @@ struct ModUpdateReport {
     QJsonArray failed;
     bool hasUnresolvedTargets = false;
     bool hasCheckFailures = false;
+    int completedDownloads = 0;
     std::optional<TaskError> dependencyFailure;
     /// Whether the disabled state of at least one updated mod could not be
     /// restored after the download.
@@ -1206,16 +1207,21 @@ ModUpdateBatchResult runModUpdateBatch(Task::Ptr batch,
                                        const QDir& dir,
                                        const QList<DisabledModRename>& renames,
                                        int timeoutMs,
-                                       int gracePeriodMs)
+                                       int gracePeriodMs,
+                                       const QList<Task::Ptr>& children)
 {
     auto outcome = runUnattendedTask(batch, timeoutMs, gracePeriodMs);
-    return { std::move(outcome), restoreDisabledMods(dir, renames) };
+    const int completed = std::ranges::count_if(children, [](const auto& child) { return child->wasSuccessful(); });
+    return { std::move(outcome), restoreDisabledMods(dir, renames), completed };
 }
 
 CliError ModUpdateBatchResult::failure(QJsonObject details) const
 {
     details.insert(QStringLiteral("reason"), outcome.error().message);
-    return taskFailureError(CliError{ .code = ExitCode::Network,
+    if (completed > 0) {
+        details.insert(QStringLiteral("partial"), true);
+    }
+    return taskFailureError(CliError{ .code = completed > 0 ? ExitCode::Generic : ExitCode::Network,
                                       .error = QStringLiteral("download_failed"),
                                       .message = QStringLiteral("Could not download the updates: %1").arg(outcome.error().message),
                                       .details = details },
@@ -1242,8 +1248,10 @@ std::expected<bool, CliError> applyUpdates(ModFolderModel* model,
 
     auto download = makeShared<ConcurrentTask>(
         QStringLiteral("Update Mods"), qMax(1, APPLICATION->settings()->get("NumberOfConcurrentDownloads").toInt()));
+    QList<Task::Ptr> children;
     for (const auto& update : updateDownloads) {
         download->addTask(update);
+        children.append(update);
     }
     // The dependencies of the updated mods are installed as well - they are
     // part of the same batch of downloads.
@@ -1262,6 +1270,7 @@ std::expected<bool, CliError> applyUpdates(ModFolderModel* model,
                 failed->append(entry);
             });
             download->addTask(task);
+            children.append(task);
             hasDependencies = true;
         }
     }
@@ -1273,8 +1282,9 @@ std::expected<bool, CliError> applyUpdates(ModFolderModel* model,
 
     // The outcome of the batch as a whole - the restoration below runs no
     // matter how the batch ended, the result is evaluated after it.
-    const auto batch = runModUpdateBatch(download, model->dir(), report.disabledRenames, g_NetworkTimeoutMs);
+    const auto batch = runModUpdateBatch(download, model->dir(), report.disabledRenames, g_NetworkTimeoutMs, 5000, children);
     const auto& batchResult = batch.outcome;
+    report.completedDownloads = batch.completed;
 
     for (const auto& entry : *failed) {
         report.failed.append(entry);
@@ -1385,15 +1395,20 @@ ExitCode runModCommand(CommandContext& ctx, const Cmd::ModUpdate& cmd)
     if (report.hasUnresolvedTargets) {
         // Some of the targets did not match a mod - the mods that were found
         // are updated anyway, but the command reports the failure.
-        return outputError(QStringLiteral("not_found"),
-                           QStringLiteral("Some of the targets did not match a mod"),
-                           ExitCode::NotFound,
-                           out);
+        if (report.completedDownloads > 0) {
+            out.insert(QStringLiteral("partial"), true);
+        }
+        return outputError(QStringLiteral("not_found"), QStringLiteral("Some of the targets did not match a mod"),
+                           report.completedDownloads > 0 ? ExitCode::Generic : ExitCode::NotFound, out);
     }
     if (report.hasCheckFailures) {
         // The update of at least one mod could not be checked - the command
         // reports the failure.
-        const auto failure = taskFailure("check_failed", report.dependencyFailure.value_or(TaskError{}), ExitCode::Network);
+        if (report.completedDownloads > 0) {
+            out.insert(QStringLiteral("partial"), true);
+        }
+        const auto failure = taskFailure("check_failed", report.dependencyFailure.value_or(TaskError{}),
+                                         report.completedDownloads > 0 ? ExitCode::Generic : ExitCode::Network);
         return outputError(failure.code, QStringLiteral("The update of at least one mod could not be checked"), failure.exitCode, out);
     }
     if (report.hasRestoreFailures) {

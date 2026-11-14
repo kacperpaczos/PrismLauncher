@@ -77,28 +77,31 @@ class CliModRestoreTest : public QObject {
     void test_actualMixedDownloadBatch_data()
     {
         QTest::addColumn<bool>("timeout");
-        QTest::newRow("download failure") << false;
-        QTest::newRow("timeout during download") << true;
+        QTest::addColumn<bool>("partial");
+        QTest::newRow("download failure") << false << true;
+        QTest::newRow("timeout during download") << true << true;
+        QTest::newRow("all downloads failed") << false << false;
     }
 
     void test_actualMixedDownloadBatch()
     {
         QFETCH(bool, timeout);
+        QFETCH(bool, partial);
         QTemporaryDir tmp;
         const QDir dir(tmp.path());
         QVERIFY(writeFile(dir, "A.jar.disabled", "old-a"));
         QVERIFY(writeFile(dir, "B.jar.disabled", "old-b"));
         auto batch = makeShared<ConcurrentTask>();
-        auto success = makeShared<UpdateBatchChild>(dir.filePath("A.jar"), true, false);
+        auto success = makeShared<UpdateBatchChild>(dir.filePath("A.jar"), partial, false);
         auto failure = makeShared<UpdateBatchChild>(dir.filePath("B.jar"), false, timeout);
         QVERIFY(batch->addTask(success));
         QVERIFY(batch->addTask(failure));
         const auto result = runModUpdateBatch(batch, dir, { { "A", "A.jar.disabled", "A.jar" }, { "B", "B.jar.disabled", "B.jar" } },
-                                              timeout ? 100 : 10000, 1000);
+                                              timeout ? 100 : 10000, 1000, { success, failure });
         QVERIFY(!result.outcome);
         QCOMPARE(result.outcome.error().code, timeout ? Task::FailureCode::Timeout : Task::FailureCode::Failed);
         QVERIFY(result.restoreFailures.isEmpty());
-        QCOMPARE(fileContent(dir, "A.jar.disabled"), QByteArray("new-a"));
+        QCOMPARE(fileContent(dir, "A.jar.disabled"), partial ? QByteArray("new-a") : QByteArray("old-a"));
         QCOMPARE(fileContent(dir, "B.jar.disabled"), QByteArray("old-b"));
         QVERIFY(!QFile::exists(dir.filePath("A.jar")));
         QVERIFY(!QFile::exists(dir.filePath("B.jar")));
@@ -113,7 +116,9 @@ class CliModRestoreTest : public QObject {
                         .text = {} });
         const auto code = reportError(result.failure({}));
         setOutputSink({});
-        QCOMPARE(code, ExitCode::Network);
+        QCOMPARE(code, partial ? ExitCode::Generic : ExitCode::Network);
+        QCOMPARE(result.completed, partial ? 1 : 0);
+        QCOMPARE(envelope.value("partial").toBool(), partial);
         QCOMPARE(documents, 1);
         QCOMPARE(envelope.value("error").toObject().value("code").toString(), QStringLiteral("download_failed"));
     }
