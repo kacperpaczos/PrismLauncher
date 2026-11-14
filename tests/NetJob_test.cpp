@@ -69,6 +69,21 @@ class NetJobTest : public QObject {
     Q_OBJECT
 
    private slots:
+    void test_failingPreexistingJobAdoptedByOperationNeverPrompts()
+    {
+        auto job = makeShared<PromptTrackedJob>();
+        job->setAskRetry(true);
+        ConcurrentTask operation;
+        QVERIFY(operation.addTask(job));
+        QVERIFY(operation.setUnattended(true));
+        QVERIFY(job->addNetAction(makeShared<UnattendedFailureRequest>()));
+        QSignalSpy failed(&operation, &Task::failed);
+        operation.start();
+        QTRY_VERIFY(operation.isFinished());
+        QCOMPARE(job->prompts, 0);
+        QCOMPARE(failed.count(), 1);
+    }
+
     void test_failurePathPromptDecision_data()
     {
         QTest::addColumn<bool>("unattended");
