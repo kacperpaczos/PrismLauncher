@@ -1,218 +1,164 @@
 # Unattended task execution
 
-This document describes the current task policy, cancellation acknowledgements
-and typed failures used by the CLI. The remaining ownership limits are explicit.
+This is the current CLI contract, including its remaining ownership limits.
+It retains sync-over-async execution; it does not establish upstream acceptance.
 
-## Contract and scope
+## Interaction policy
 
-A caller marks an inactive Task with `setUnattended(true)` before starting it.
-The flag belongs to that task tree; no thread-local or process-wide interaction
-context is introduced. A running task rejects a change to its policy. Callers
-must check the return value when adopting tasks that might already be running.
+Task carries one flag, set with `setUnattended(true)` before execution. A running
+task rejects a policy change. An attended default means no opinion when joining
+shared work; it does not downgrade an unattended task. Callers check adoption.
+ConcurrentTask propagates true to queued, newly added and late-started children,
+including nested composites. An incompatible running child is recorded as failed
+without being cancelled; PolicyConflict is reported after owned active work stops.
+A rejected policy change can leave inactive children configured: do not start it.
 
-ConcurrentTask propagates the flag to queued children when its policy changes,
-to children added later, and again before starting a child. Propagation through
-nested composites includes jobs created inside dependency-resolution callbacks.
-An incompatible running child is recorded as failed without being cancelled.
-The parent reports PolicyConflict after its owned active work has stopped. Failed policy changes can leave inactive
-children already configured; the caller must not start a rejected operation.
+NetJob suppresses its prompt hook when unattended, even after `setAskRetry(true)`
+or adoption of an existing job. Bounded automatic retries remain. Unrelated GUI
+jobs retain their flags/preferences. There is no global default, Application
+bracket or headless fallback. The startup translations-index job independently
+suppresses interactive retry. CLI roots/metadata helpers use `runUnattendedTask`;
+profile resolution, model scans, parsers, import phases and dependencies carry it.
 
-NetJob's effective `asksRetry()` is false when unattended, including after an
-explicit `setAskRetry(true)` and for jobs created before adoption. The tested
-failure path reaches its prompt hook only for interactive jobs. Automatic
-bounded retries still run; only the interactive retry decision is suppressed.
-Adoption leaves unrelated GUI jobs' flags and retry preferences unchanged.
+## Failure values
 
-CLI task roots use `runUnattendedTask`, which sets the flag before execution
-and returns PolicyConflict for an incompatible running task. Metadata helpers
-also use this boundary. Profile resolution receives the flag before starting;
-component loads, model scans, late parsers and import phases carry it onward.
-The constructor default switch and Application bracket have been removed.
-NetJob no longer consults the process's headless status. The startup translations
-index request already suppresses retry explicitly, independently of CLI tasks.
+Task stores FailureCode plus message. Base failure/abort set Failed/Cancelled;
+success clears the code. Producers also report UnsupportedUnattended. Composite
+policy errors use PolicyConflict. A lone structured child failure keeps its code
+without virtual retry hooks; multiple failures aggregate as Failed through the
+ordinary virtual hook. Legacy uncoded failures are treated as Failed.
+The CLI adds Timeout, InvalidTask, NotFound (HTTP 404) and Incomplete, returning
+`Result<void, TaskError>`. No command classifies translated text or sentinel strings.
 
-The flag guards NetJob interaction. Reachable non-network dialogs have explicit
-unattended paths: resource/mod toggles reject running instances without prompting,
-and mod toggles affect only the requested selection. Optional import files default
-to disabled; name-change and save-removal prompts choose keep. Untrusted override
-files produce warnings. Blocked files requiring manual download and recommended-loader
-selection without an already loaded version list
-return UnsupportedUnattended. Automatic latest-version selection also returns
-that code because its existing hidden metadata wait cannot report typed errors.
-GUI callers retain their prompts. Task-free world, settings, notes and status
-commands use their existing file/value paths; notes stdin is intentional input.
+Incomplete maps to `operation_did_not_finish`/exit 1, PolicyConflict to
+`task_policy_conflict`/1, UnsupportedUnattended to `unsupported_unattended`/1.
+Ordinary mod-install downloads keep `download_failed`/7. Other command-specific
+mappings remain, except the documented partial-update correction below.
 
-## Cancellation and ownership
+## Cancellation acknowledgements
 
-Task terminal notifications are idempotent: after success, failure or abortion,
-later terminal notifications log a warning without changing the result or
-emitting another finished signal. Finishing an inactive task remains a bug:
-it asserts in Debug builds and logs/rejects the transition in Release builds.
-A restart resets the failure code and message.
+Terminal notifications are idempotent after success/failure/abortion: warn,
+preserve the result and emit nothing twice. Finishing an inactive Task remains
+a bug: assert in Debug, log/reject in Release. Restart resets code/message.
+ConcurrentTask abort clears queued work and snapshots active children; queued
+starts stop advancing. Shared running children are observed, not restarted.
+Inactive/terminal composite abort is a successful no-op preserving state/queue.
+A running composite waits for its active set to empty. A refusal records failure
+and retains the child; synchronous callbacks cannot finish before abort returns.
+MultipleOptionsTask suppresses queued advancement. SequentialTask records its
+single child's completion before failure and needs no separate drain API.
+NetJob inherits cancellation directly, disconnects child aborted handlers and
+observes finished; abort failures bypass retry hooks. Idle running jobs finish.
 
-ConcurrentTask abort clears queued work, snapshots active children, and requests
-cancellation without iterating a container that callbacks mutate. Queued starts
-are checked again before execution. A shared child already started by another
-composite is observed rather than started twice.
+A true abort return accepts a request; a terminal signal acknowledges completion.
+These are notification paths, not proof that every delegated producer quiesced.
 
-Inactive or terminal ConcurrentTask abort calls return true without changing
-state or queued work and without emitting signals. A running composite finishes
-cancellation only after its active set is empty.
-An abort returning false records failure but does not release a still-running
-child. Synchronous terminal callbacks cannot finish the parent before all abort
-requests have returned. MultipleOptionsTask suppresses queued advancement while
-cancelling. SequentialTask has one active child and records its completion before
-failing; it needs no separate drain API. A waiting launch wrapper cancels itself
-without starting its inactive child and ignores a later proceed call.
-
-NetJob inherits this same cancellation path directly. Child aborted handlers are disconnected
-while finished acknowledgements are observed. An abort failure uses Task's
-noninteractive failure emitter, bypassing NetJob's retry-dialog override. An
-idle running job also transitions to a terminal state when aborted. Component
-metadata cancellation reports Aborted after its pending loads finish. Audited
-wrappers acknowledge idle cancellation or forward a child completion; accepting
-an abort request alone is not a terminal acknowledgement. An unsupported child
-that never acknowledges completion remains retained after the runner deadline.
-
-Cli::runTaskSync still delivers Qt events through a local nested event loop.
-At its deadline it requests abort and waits for the existing grace period.
-A task that stops during that period returns Timeout, regardless of its own
-terminal reason. If it is still running after the grace period, the runner returns Incomplete and
-retains it in `unfinishedTasks()`. The list releases the task when finished arrives, using
-the existing deferred QObject deleter. Its completion connection captures a raw
-identity, not another owning reference, so it cannot keep itself alive forever.
-
-The list owns tasks, not instances or models. A noncooperative task can still
-write files or touch a raw instance/model pointer after the command returns.
-Other Task subclasses may also have weaker finished/cancellation semantics than
-ConcurrentTask. GUI reentrancy and conflicting mutations remain possible during
-the nested loop. HANDOFF finding 1 therefore remains open despite the composite
-cancellation and completed-task cleanup fixes. No rollback or atomic installation
-is promised. A task that never finishes stays retained until process exit.
-
-## Failure values and command ports
-
-Task stores a FailureCode beside its message. Base failure/abort emitters set
-Failed/Cancelled, and success clears the code. The protected typed emitter is
-used for composite propagation and PolicyConflict. A lone structured child failure
-retains its code through ConcurrentTask or SequentialTask without retry hooks;
-aggregate failures stay Failed and use the ordinary virtual failure hook.
-Legacy emitters that bypass these paths may be uncoded; composites treat that as
-Failed. The CLI originates Timeout, InvalidTask, NotFound and Incomplete; task producers
-can also report UnsupportedUnattended.
-Its runner returns `Result<void, TaskError>` with the observed code and message.
-
-The CLI's typed mapping helpers examine codes, never translated text or sentinel
-strings. They map Incomplete to `operation_did_not_finish` and exit 1, including
-project/version metadata and download failures in mod install.
-PolicyConflict maps to `task_policy_conflict` and exit 1. UnsupportedUnattended
-maps to `unsupported_unattended` and exit 1. A failure whose message
-happens to equal an error-code string remains an ordinary failure. No CLI command
-classifies errors by translated message text. Other command-specific mappings
-and public JSON shapes are preserved.
-
-All CLI task roots and metadata helpers adopt the policy before starting.
-Typed metadata helpers return NotFound from HTTP status 404; version-response
-callbacks hold shared result storage so timeout cannot leave a stack reference.
-ResourceDownloadTask lets SequentialTask report download failure once.
-An ordinary mod-install download failure remains `download_failed` and exit 7;
-Incomplete maps to `operation_did_not_finish` and exit 1 in every phase.
-
-| Command groups | Task and error handling |
+| Producers | Acknowledgement |
 | --- | --- |
-| mod | Search/info, author lookup, metadata enrichment, checks, dependencies, downloads and scans use the flag; optional author enrichment still warns on failure. |
-| resource, shader, texture | Metadata and download roots use the flag; scans carry it to late parsers; model toggles refuse a running instance without prompting. |
-| instance | Staging, copy, import extraction and creation propagate policy; typed metadata results replace hidden synchronous version helpers. Requested game downloads use one typed path for vanilla, MultiMC, Technic, Flame and Modrinth imports. |
-| version | Resolution receives policy before auto-start; version lists, loaders and game downloads preserve codes. |
-| server | Optional pings return TaskError until serialization; ping failure retains `players:null` in a successful list. |
-| log, screenshot | Uploads and album creation use unattended roots and the existing upload error mapping. |
-| world, settings, notes, status | No Task launches in these command paths; file, validation and parser errors retain existing envelopes. |
+| Task, ConcurrentTask, NetJob | Direct emitter or drained active set; inactive composites preserve state/queue. |
+| AssetUpdateTask, LibrariesTask, LegacyFMLLibrariesTask, Java::ArchiveDownloadTask | Running wrapper without a download child acknowledges idle cancellation. |
+| ComponentUpdateTask | Snapshot pending loads; after they finish report Aborted, or Failed if any refused. |
+| EnsureMetadataTask, ModrinthCheckUpdate | Preserve completion connections; replace advancement with cancellation; acknowledge idle cancellation. |
+| Technic::SingleZipPackInstallTask | Forward download aborted. |
+| LaunchController, LaunchCommand, LauncherPartLaunch | Refuse running preparation without a launch task/process that accepts cancellation. |
+| AutoInstallJava | Preserve child refusal; acknowledge accepted requests. |
+| TaskStepWrapper | Cancel while waiting for proceed without starting its child; ignore later proceed. |
+| ResourceFolderLoadTask | Worker completion uses emitAborted, not bare finished. |
+| FlamePackExportTask, ModrinthPackExportTask | Return delegated acceptance. |
+| Net::Request | Reply completion or immediate aborted/finished; legacy paths may manipulate state directly. |
+| BaseEntityLoadTask | Base emitter plus delegated network cancellation. |
+| InstanceCopyTask, ExtractZipTask, ExportToZipTask, Hashing::Hasher | Future watcher callbacks. |
+| LocalModParseTask, LocalShaderPackParseTask, LocalTexturePackParseTask, LocalWorldSaveParseTask | Abort checked at worker completion; invalid inputs also fail. |
+| LocalResourceUpdateTask, AuthFlow, TextPrint, LookupServerAddress, Java::ManifestDownloadTask | Direct emitter; manifest downloads also delegate cancellation. |
+| InstanceTask, InstanceImportTask, InstanceStaging | Delegate current work/terminal callbacks; unsupported cancellation refuses; staging retries use timers. |
+| MinecraftLoadAndCheck, LaunchTask | Delegate current work/step completion; preserve refusal where supported. |
+| FlameCheckUpdate, Flame::FileResolvingTask | Finished-driven terminal path, or delegated cancellation followed by base emitter. |
+| FlameCreationTask, ModrinthCreationTask, FTB/legacy FTB PackInstallTask | Delegated phases and InstanceTask/base reporting. |
+| ATLPackInstallTask, Technic::SolderPackInstallTask | Network callbacks; non-abortable phases refuse. |
 
-Every group has an offline failure-envelope case. Local import tests verify
-Modrinth optional files become `.disabled`, failed file downloads produce one
-error, and MultiMC/Technic honor requested game downloads. Optional enrichment
-and cached-profile fallbacks retain their best-effort behaviour.
+## Deadlines and ownership
 
-Unsupported paths return `unsupported_unattended`, exit 1, before interaction:
-manual blocked-file acquisition, recommended-loader selection without an already
-loaded version list, and automatic latest-version selection. A disk cache alone
-does not make a loader list loaded in memory. Use explicit loader versions in
-import manifests; disable automatic selection with
-`settings set INSTANCE minecraft.latest=false` before downloading an explicit
-Minecraft version. Other command groups were not skipped.
+`runTaskSync` runs a nested Qt loop. At timeout it requests abort, then waits a
+grace period. Completion during grace returns Timeout regardless of terminal
+reason. Still running returns Incomplete and retains the root in unfinishedTasks;
+finished releases it through the deferred QObject deleter. The reaper captures
+raw identity, not another owning reference. Never-finishing roots stay until exit.
+A synchronous executeTask/filesystem call can delay the timer itself: no hard
+preemptive deadline is promised. These families can remain active beyond it:
 
-## Alternatives and verification
-
-A global retry switch cannot isolate unrelated GUI jobs or override explicit
-preferences. A thread-local scope around a nested loop also leaks policy into
-reentrant GUI work. Deleting a running task is unsafe, and renaming the local
-loop would not solve sync-over-async. This reduced change deliberately retains
-the existing runner and timeout list; a fuller execution redesign is future work.
-
-Regression tests cover duplicate terminal emissions, queued and active aborts,
-refused and delayed cancellation, shared loaders, late-grandchild policy,
-explicit retry override, typed error mapping, and deferred timeout cleanup.
-The mod-install download-phase test uses an in-memory failing request with the
-real NetJob/composite runner, checks exit 7 and exactly one JSON envelope, and
-bounds completion to five seconds against a thirty-second operation deadline without
-external network access. Model-toggle coverage supplies a real dependency
-relationship and verifies the unattended path preserves the unselected dependent.
-An isolated subprocess checks inactive-task emission rejection. The prompt-policy
-failure path is tested with interactive and unattended jobs. A loopback-only
-metadata failure test covers the earlier refresh failure that aborts Debug builds.
-Whole-command success paths are exercised separately by network mod, pack and
-instance smokes and the domain/IPC smokes.
-
-The CLI contract source check rejects global retry settings and direct task
-starts outside the unattended runner. Verification uses the container wrappers.
-The configured Debug build is exercised; no separate Release build is claimed.
-
-## Cancellation producers
-
-A true abort return accepts a request; completion requires a terminal signal.
-The following producers have acknowledgement paths. This describes notification
-and acceptance, not universal quiescence of all lower-level work.
-
-| Tasks | Cancellation acknowledgement |
+| Work | References and effects that can remain live |
 | --- | --- |
-| Task, ConcurrentTask, NetJob | Base emitter or drained active set; inactive composites preserve state and queued work. |
-| AssetUpdateTask, LibrariesTask, LegacyFMLLibrariesTask, Java::ArchiveDownloadTask | A running wrapper without a download child acknowledges idle cancellation. |
-| ComponentUpdateTask | Snapshot pending loads, request cancellation, report Aborted when all loads finish. |
-| EnsureMetadataTask, ModrinthCheckUpdate | Preserve outgoing completion connections; replace phase advancement with cancellation completion; acknowledge idle cancellation. |
-| Technic::SingleZipPackInstallTask | Forward the download job's aborted signal. |
-| LaunchController, LaunchCommand, LauncherPartLaunch | Refuse cancellation of running preparation without a launch task or process that can accept it. |
-| AutoInstallJava | Preserve child cancellation refusal without finishing; acknowledge accepted requests. |
-| TaskStepWrapper | Cancel while waiting for proceed without starting the inactive child; ignore a later proceed. |
-| ResourceFolderLoadTask | Worker cancellation uses emitAborted rather than a bare finished signal. |
-| FlamePackExportTask, ModrinthPackExportTask | Return the delegated child's abort acceptance. |
-| Net::Request | Reply completion or immediate aborted/finished notifications; some legacy paths manipulate state directly. |
-| BaseEntityLoadTask | Base abort emitter plus delegated network cancellation. |
-| InstanceCopyTask, ExtractZipTask, ExportToZipTask, Hashing::Hasher | Future watcher completion/cancellation callbacks. |
-| LocalModParseTask, LocalShaderPackParseTask, LocalTexturePackParseTask, LocalWorldSaveParseTask | Abort flag checked at worker completion; invalid inputs also emit failure. |
-| LocalResourceUpdateTask, AuthFlow, TextPrint, LookupServerAddress, Java::ManifestDownloadTask | Direct abort emitter; manifest downloads also delegate network cancellation. |
-| InstanceTask, InstanceImportTask, InstanceStaging | Delegate current work with existing terminal callbacks; unsupported cancellation returns false; staging retries use a timer. |
-| MinecraftLoadAndCheck | Delegate current work or use the base/direct emitter, preserving child refusal. |
-| LaunchTask | Current step's completion/finalization callbacks. |
-| FlameCheckUpdate | Finished-driven phase chain has a terminal reporting path. |
-| Flame::FileResolvingTask | Delegate then base emitter when accepted. |
-| FlameCreationTask, ModrinthCreationTask, FTB PackInstallTask, legacy FTB PackInstallTask | Delegated phases plus InstanceTask/base terminal reporting. |
-| ATLPackInstallTask, Technic::SolderPackInstallTask | Active network callbacks; non-abortable phases refuse cancellation. |
+| Composites/NetJob | Refusing or delayed children, network requests and file writes. |
+| Asset/libraries/legacy FML update | Raw MinecraftInstance, paths, assets/libraries and completion callbacks. |
+| ComponentUpdateTask | Raw PackProfile/components; metadata and dependency changes. |
+| ResourceDownloadTask, GetModDependenciesTask | Raw instance/resource models; downloads, replacements and metadata/model updates. |
+| EnsureMetadataTask, ModrinthCheckUpdate, FlameCheckUpdate | Raw Resource pointers; provider callbacks and index writes. |
+| ResourceFolderLoadTask/local parsers | Folder factory captures the model; workers retain paths/results and read files until completion. |
+| InstanceCopyTask | Raw source BaseInstance; future copies/reads and linked-instance bookkeeping. |
+| Imports/staging, extraction/hashing workers | Staging paths/intermediate data; delegated writes/extraction and completion reaching InstanceList/global services. |
 
-Legacy wrappers may finish before all lower-level work drains. Queued callbacks
-and raw instance/model pointers remain outside this contract. A child that accepts
-abort but never finishes stays owned by the runner after Incomplete is returned.
+The reaper owns tasks, not instances/models. Legacy wrappers can finish before
+all delegated work drains. InstanceList owns unique_ptr instances; models have
+separate QObject lifetimes. QPointer detects deletion rather than holding it.
+A safe hold requires shared ownership plus deletion/mutation coordination, or
+isolated execution: a larger change than task cleanup. No such hold is claimed.
+Ordinary GUI windows are disabled during dispatch. Mutations refuse a running
+instance, open editor, scoped editor construction/deletion or missing directory,
+even with force. This is no general lease for inline edits, queued/programmatic
+callbacks, new windows, external writers or GUI after Incomplete. Ownership and
+broader GUI isolation remain partial. No rollback/atomic install is promised;
+a late download can write a plain mod after disabled-state restoration already ran.
 
-Import responses after task execution include `warnings`, an array of strings
-(empty when there are none), on success and on task/download failure. These
-strings carry optional-file defaults, kept names/saves, untrusted-file notices
-and child warnings through staging, including over IPC. Machine error codes
-remain in `error.code`; warning text is for display and must not be parsed.
+## Commands and deterministic choices
 
-Unattended component resolution also rejects ChangeVersion,
-LatestRecommendedCompatible and ImportantChanged update actions before visiting
-any action. Their GUI implementations call waitLoadMeta, waitToLoad or
-getLoadedVersion with nested event loops. No such action is processed after the
-UnsupportedUnattended result; GUI callers retain the existing implementation.
-Version selection may already have changed the profile before resolution starts;
-this rejection is not a rollback. Reworking those actions as owned asynchronous
-steps remains necessary to support automatic linked-version updates unattended.
+All task-running groups use the flag: mod, resource/shader/texture packs,
+instance, version, server ping, log upload and screenshot upload. World, settings,
+notes and status launch no tasks; existing value/file errors remain. Notes stdin
+is intentional input. Optional author enrichment and server ping remain best
+effort; a failed ping keeps a successful list envelope with null ping data.
+Mod toggles refuse running instances and preserve unselected dependents.
+
+Import optional files default disabled; name/save prompts choose keep; untrusted
+files warn. After task execution, success and task/download errors include
+`warnings: [string, ...]` (empty when none), merged through staging and IPC.
+Warning text is for display; machine failures stay in error.code. Manual blocked
+files, recommended loaders without a loaded list, automatic latest selection,
+and ChangeVersion/LatestRecommendedCompatible/ImportantChanged actions return
+unsupported_unattended/1 before hidden waits/dialogs. GUI paths remain. Selection
+may precede rejection; the instance smoke verifies persisted change-mc selection.
+New explicit components need not create such actions. Supporting linked updates
+requires owned asynchronous steps; a disk cache is not a loaded loader list.
+
+Mod update restores completed files to disabled after sibling failure or a
+cooperative timeout. Completed downloads plus failure mean partial=true/exit 1;
+an entirely failed batch keeps download_failed/7. Missing provider metadata
+without completed downloads gives check_failed/7. Restore errors carry per-file
+io details and exit 1. Dependency installed means its own task succeeded, not
+that siblings succeeded; failed/cancelled/dry-run tasks stay false. The same
+dependencies array appears on success and download failure.
+
+## IPC, files and verification
+
+Requests from current clients carry absolute cwd, scoped to dispatch without
+changing the GUI cwd, including legacy imports. Old messages keep their fallback.
+Import/icon/world-import/screenshot-destination/notes-file/explicit-log paths use
+client cwd; URLs stay intact. Default latest.log and logical world/screenshot
+selectors remain instance-relative. Legacy alive already absolutizes in the parser.
+Malformed field types and incomplete frames are dropped; frames are capped at
+8 MiB before allocation and on send, with a total read deadline and matching
+reply ID. The 1 MiB raw capture cuts encoded UTF-8 at complete character boundaries.
+Log reads/uploads propagate read/seek errors and decompress gzip uploads. Server
+entries preserve unknown nested NBT; pending GUI saves block CLI server writes.
+
+Offline tests exercise actual task failures, one envelope/code/exit, real sockets,
+policy/prompt decisions, terminal signals, cancellation, shared loaders, late
+children, reaping, mixed mod batches/timeouts and I/O errors. Local imports cover
+Modrinth optional/download failure and MultiMC/Technic download choices. Real
+Flame download-phase failure/abort is covered; full Flame blocked/optional CLI
+fixtures need a provider-response seam before hardcoded HTTPS resolution.
+Network mod/pack/instance and domain/IPC smokes cover command paths, real dependency
+installs and disabled updates. Verification uses container wrappers, Debug only;
+no separate Release run is claimed. The recursive source check skips comments
+and rejects bypasses, but is a guardrail rather than an AST proof.
+Global/thread-local retry scopes leak across reentrant work; deleting a running
+task is unsafe. Renaming the retained local loop would not fix sync-over-async.

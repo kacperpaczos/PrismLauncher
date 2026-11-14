@@ -14,6 +14,8 @@ gotowości produkcyjnej. W tej sesji nie wykonano push ani publikacji upstream.
 Bieżące drzewo: `/home/user/orca/PrismLauncher-kacperpaczos`, gałąź
 `spike/mod-cli-refresh`. Opis poniższego checkpointu pozostaje historyczny.
 Aktualny kontrakt i ścieżki anulowania opisuje [UNATTENDED-TASKS.md](UNATTENDED-TASKS.md).
+Najnowsza weryfikacja R3: lokalny kod `49d94fdd4`, wrapper build PASS,
+38/38 testów PASS i pięć smoke PASS; statusy findingów podano niżej.
 Timeout/lifetime (1) pozostaje częściowo otwarty: zakończone taski są zwalniane,
 kompozyty czekają na dzieci, ale surowe wskaźniki modeli i zagnieżdżona pętla
 zdarzeń nadal wymagają szerszego projektu. Retry per operacja (2) jest przeniesione
@@ -92,37 +94,72 @@ Ręczny scenariusz poprzedniego agenta zachowano w
 Przerwany przy zamykaniu nadzorcy eksperymentalny build w `/tmp/br` nie jest
 zaliczonym dowodem weryfikacji. Nie kontynuuj go zamiast wspieranego wrappera.
 
-## Otwarte sprawy do ponownej weryfikacji
+## Otwarte sprawy i stan po R3
 
-Poniższa lista bazuje na niezależnej recenzji `9a84365d0`; późniejsze zmiany
-mogły rozwiązać część uwag. Potwierdzaj na nowym, dokładnie oznaczonym SHA.
+Ostatni zatwierdzony przez niezależną recenzję i wypchnięty przez koordynatora
+snapshot to `125b90e64` (approved with nits). Poniższe poprawki są lokalne i
+wymagają kolejnej recenzji; zielone testy nie zastępują tej recenzji.
 
-1. **Timeout/lifetime:** zatrzymanie oczekiwania nadal pozwala na dalsze działanie
-   taska i kolejne operacje na jego modelu/instancji. `unfinishedTasks()` zwalnia
-   taski po zakończeniu; brak ownership instancji/modelu i koordynacji mutacji.
-2. **Retry per operacja (zamknięte w CLI):** flagi tasków obejmują jawne
-   `askRetry=true`, istniejące joby i późne dzieci; brak globalnego defaultu,
-   bracketu oraz fallbacku headless w NetJob. Niezwiązane joby GUI zachowują politykę.
-3. **Import (polityka bez dialogów zaimplementowana):** optional są disabled;
-   blocked i recommended-loader bez listy już załadowanej w pamięci zwracają
-   `unsupported_unattended`.
-   MultiMC/Technic korzystają ze wspólnej ścieżki pobierania gry na żądanie.
-   Offline CTest obejmuje wszystkie grupy, błąd downloadu Modrinth, optional
-   disabled i pary MultiMC/Technic z pobieraniem/bez. Końcowe smoke są uruchamiane
-   osobno; stan ownership z findingu 1 pozostaje częściowo otwarty.
-4. **Ścieżki IPC:** GUI potrzebuje cwd klienta lub ścieżek rozwiązanych po stronie
-   klienta. `325556829` dotyczy URL-i; nie uznawać go za dowód naprawy całego IPC.
-5. **ServersDat:** zachowanie nieznanych pól każdego serwera, nie tylko roota,
-   i koordynacja z opóźnionymi zapisami modelu GUI.
-6. **Raw output:** cięcie UTF-8 może rozdzielić parę surogatów (emoji).
-7. **Logi:** błędy read/seek pliku zwykłego mogą nadal dawać pusty sukces
-   (reprodukcja recenzenta: symlink logu do `/proc/self/mem`).
-8. **Mod update:** niezależnie zweryfikować `95b7d2f98` i zapisany checkpoint
-   przywracania stanu disabled; kody, jedna koperta, metadata failure,
-   partial download, błędy rename/remove oraz raport instalacji zależności.
-9. **Reszta pierwotnej recenzji:** GUI actions podczas nested event loop,
-   walidacja/limity ramek IPC, batch semantics, spójność profili i trwałość zapisów.
-   Guard IPC sam w sobie nie jest blokadą wszystkich akcji GUI.
+1. **Timeout/lifetime — częściowo otwarte.** Kompozyty czekają na aktywne dzieci,
+   odmowa anulowania nie daje fałszywego Aborted (`4a2eef065`), a reaper zwalnia
+   zakończone taski. Nadal nie trzyma instancji/modeli. UNATTENDED-TASKS wymienia
+   konkretne taski i późne operacje na plikach/modelach. InstanceList ma ownership
+   unique_ptr, więc prawdziwy hold wymaga szerszej zmiany ownership i koordynacji
+   usuwania/mutacji albo izolowanego procesu. Zagnieżdżona pętla nadal istnieje.
+2. **Retry per operacja — zamknięte w CLI.** Flagi obejmują istniejące i późne
+   dzieci; brak globalnego defaultu/bracketu/headless fallbacku. Domyślny GUI
+   caller może dołączyć do taska unattended bez próby zmiany polityki
+   (`11c250183`). Rzeczywisty failing NetJob nie wywołuje promptu (`d9518384c`).
+3. **Import — polityka zaimplementowana, część walidacji otwarta.** Optional są
+   disabled, nazwy/saves pozostają; blocked i niezaładowany recommended loader
+   zwracają unsupported_unattended. Decyzje i ostrzeżenia są w tablicy warnings
+   również dla błędów i IPC (`3578d3310`). Flame nie kontynuuje po failed/aborted
+   downloadzie (`7f6368ad0`). Pełny offline CLI fixture Flame blocked/optional
+   wymaga seam dla odpowiedzi providera HTTPS; na razie testowana jest rzeczywista
+   faza downloadu Flame oraz CLI Modrinth optional. Ukryte wait-y akcji linked
+   components są odrzucane (`a79a90ad6`); wybór wersji może być już zapisany,
+   więc błąd nie oznacza rollbacku. Smoke sprawdza tę politykę (`1046062ee`).
+4. **Ścieżki IPC — zamknięte dla bieżących klientów.** Cwd jest częścią requestu
+   i scope dispatchu; external paths są rozwiązywane względem klienta, URL-e
+   pozostają niezmienione (`ea2cb3112`, 49d94fdd4). Dotyczy też legacy importów
+   nowych klientów. Stare requesty bez cwd zachowują fallback kompatybilności.
+   Domyślny log i logiczne selektory world/screenshot są instance-relative.
+5. **ServersDat — zamknięte dla mutacji CLI.** Nieznane, zagnieżdżone pola wpisu
+   przeżywają edycję/reordering (`3d9803a29`). Pending save modelu GUI blokuje zapis
+   CLI z server_list_busy (`caf1842d2`); otwarty edytor może odmówić wcześniej.
+   Nie wprowadzono transakcji wobec zewnętrznych procesów.
+6. **Raw output — zamknięte.** `d5bdb8ba9` tnie UTF-8 na granicy pełnego znaku;
+   test przechodzi przez wszystkie pozycje limitu wokół emoji.
+7. **Logi — zamknięte.** Read/seek errors pliku zwykłego nie są pustym sukcesem
+   (`ff6760966`, test /proc/self/mem dla head/tail/all). Upload również sprawdza
+   read error. Gzip upload był już dekompresowany; ten sam commit dodaje dowód
+   na produkcyjnym helperze przygotowania uploadu.
+8. **Mod update — błędy batcha zweryfikowane, lifetime nadal jak w (1).**
+   `13df3f0ed` testuje rzeczywisty composite: jeden sukces + jedna porażka/timeout,
+   zachowanie disabled i pojedynczą kopertę; CLI fixture sprawdza brak metadanych
+   jako check_failed/exit 7. Testy rename/remove I/O pozostały zielone.
+   `156c1f84b` poprawia rzeczywisty partial na exit 1 + partial=true, całkowita
+   porażka nadal daje exit 7. `132e28791` raportuje installed per dependency i
+   dołącza dependencies również do błędu. Live mod smoke obejmuje rzeczywisty
+   update disabled i instalację zależności. Nie ma gwarancji atomowości ani
+   przywrócenia disabled dla niekooperatywnego downloadu kończącego się później.
+9. **IPC ramki zamknięte; izolacja GUI częściowa.** Malformed typy są odrzucane
+   (`51fed00f2`), truncated/oversized/empty ramki są zrzucane przed dispatch,
+   limit 8 MiB i deadline są wymuszane (`f9d49a5cf`), reply ID musi pasować
+   (`cb701f2c4`). Prawdziwe sockety/subprocesy mają regresje.
+   `bcc6fbbdf` blokuje mutacje instancji running, z otwartym edytorem, podczas
+   konstrukcji edytora/usuwania i z brakującym katalogiem; force nie omija
+   ochrony. Okna GUI są czasowo disabled w dispatchu. Nie jest to lease dla
+   inline edits, queued/programmatic callbacks, nowo tworzonych okien,
+   zewnętrznych writerów ani GUI po Incomplete. Pełna koordynacja z (1) nadal
+   wymaga osobnego projektu; nie deklarować wszystkich mutacji GUI jako zamkniętych.
+
+Weryfikacja R3: wrapper build/test oraz pięć smoke (mod, pack, instance, domain,
+IPC); **38/38 PASS**, `100% tests passed, 0 tests failed out of 38`, 28,13 s,
+na stanie źródeł `49d94fdd4` plus niniejsze dokumenty; wszystkie pięć smoke PASS.
+Pierwszy instance smoke zgłosił oczekiwane
+unsupported_unattended przy change-mc; po jawnej aktualizacji asercji sprawdza
+również zachowany wybór wersji. Szczegóły kontraktu: [UNATTENDED-TASKS.md](UNATTENDED-TASKS.md).
 
 ## Dokumentacja i upstream
 
