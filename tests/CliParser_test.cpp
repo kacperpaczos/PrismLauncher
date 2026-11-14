@@ -9,6 +9,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QImage>
 #include <QProcess>
 #include <QTemporaryDir>
 #include <QTest>
@@ -23,6 +24,7 @@
 #include <CLI/CLI.hpp>
 
 #include "archive/ArchiveWriter.h"
+#include "minecraft/ServersDat.h"
 #include "cli/Parser.h"
 #include "cli/Output.h"
 
@@ -164,6 +166,77 @@ class CliParserTest : public QObject {
     Q_OBJECT
 
    private slots:
+    void test_offlineTaskFailureByGroup_data()
+    {
+        QTest::addColumn<QString>("group");
+        for (const auto* group : { "mod", "resource", "shader", "texture", "instance", "version", "server", "log", "screenshot" }) {
+            QTest::newRow(group) << QString(group);
+        }
+    }
+
+    void test_offlineTaskFailureByGroup()
+    {
+        QFETCH(QString, group);
+        QTemporaryDir dir;
+        QVERIFY(makeFixtureInstance(dir));
+        QFile settings(dir.filePath("prismlauncher.cfg"));
+        QVERIFY(settings.open(QIODevice::WriteOnly));
+        settings.write("[General]\nProxyType=HTTP\nProxyAddr=127.0.0.1\nProxyPort=1\nMetaURLOverride=http://127.0.0.1:1/\n");
+        settings.close();
+        QStringList arguments{ "-d", dir.path() };
+        QString expectedError = "network_error";
+        int expectedExit = int(Cli::ExitCode::Network);
+        if (group == "mod" || group == "resource" || group == "shader" || group == "texture") {
+            arguments << group << "search" << "offline-fixture";
+        } else if (group == "version") {
+            arguments << "version" << "list-available";
+        } else if (group == "instance") {
+            const auto source = dir.filePath("invalid.zip");
+            QFile file(source);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write("not an archive");
+            file.close();
+            arguments << "instance" << "create" << "--name" << "invalid" << "--from" << source << "--no-download";
+            expectedError = "create_failed";
+            expectedExit = int(Cli::ExitCode::Conflict);
+        } else if (group == "server") {
+            ServersDat servers(dir.filePath("instances/spike-test/minecraft/servers.dat"));
+            servers.add(Server("closed loopback", "127.0.0.1:1"));
+            QVERIFY(servers.save());
+            arguments << "server" << "list" << "-i" << "spike-test" << "--ping";
+            expectedError.clear();
+            expectedExit = int(Cli::ExitCode::OK);
+        } else if (group == "log") {
+            QVERIFY(QDir().mkpath(dir.filePath("instances/spike-test/minecraft/logs")));
+            QFile file(dir.filePath("instances/spike-test/minecraft/logs/latest.log"));
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write("offline log upload fixture\n");
+            file.close();
+            arguments << "log" << "upload" << "-i" << "spike-test" << "--yes";
+            expectedError = "upload_failed";
+        } else {
+            QVERIFY(QDir().mkpath(dir.filePath("instances/spike-test/minecraft/screenshots")));
+            QImage image(1, 1, QImage::Format_RGB32);
+            image.fill(Qt::red);
+            QVERIFY(image.save(dir.filePath("instances/spike-test/minecraft/screenshots/fixture.png")));
+            arguments << "screenshot" << "upload" << "fixture.png" << "-i" << "spike-test" << "--yes";
+            expectedError = "upload_failed";
+        }
+        const auto result = runLauncher(arguments);
+        QCOMPARE(result.exitCode, expectedExit);
+        QJsonParseError parseError;
+        const auto document = QJsonDocument::fromJson(result.out, &parseError);
+        QCOMPARE(parseError.error, QJsonParseError::NoError);
+        QVERIFY(document.isObject());
+        QCOMPARE(errorCode(result.out), expectedError);
+        if (group == "server") {
+            QVERIFY(document.object().value("ok").toBool());
+            QVERIFY(document.object().value("servers").toArray().at(0).toObject().value("players").isNull());
+        } else {
+            QCOMPARE(document.object().value("ok").toBool(), false);
+        }
+    }
+
     void test_groupFailureIsOneEnvelope_data()
     {
         QTest::addColumn<QStringList>("arguments");
