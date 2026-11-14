@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 #include <QTest>
+#include <QProcess>
+#include <QProcessEnvironment>
 #include <QLocalSocket>
 #include <QSignalSpy>
 #include <QUuid>
@@ -16,6 +18,7 @@
 #include "cli/Commands.h"
 #include "cli/CommandUtils.h"
 #include "cli/Output.h"
+#include "cli/Ipc.h"
 
 namespace {
 
@@ -105,6 +108,46 @@ class ApplicationMessageTest : public QObject {
         QVERIFY(sender.get());
         QCoreApplication::processEvents();
         QCOMPARE(messages.count(), delivered);
+    }
+
+    void test_ipcReplyMustMatchRequest_data()
+    {
+        QTest::addColumn<bool>("matching");
+        QTest::newRow("matched") << true;
+        QTest::newRow("mismatched") << false;
+    }
+
+    void test_ipcReplyMustMatchRequest()
+    {
+        QFETCH(bool, matching);
+        const auto inheritedPeer = qEnvironmentVariable("PRISM_TEST_REPLY_PEER");
+        if (!inheritedPeer.isEmpty()) {
+            LocalPeer peer(nullptr, ApplicationId::fromRawString(inheritedPeer));
+            const auto result = Cli::sendCommandToPeer(peer, Cli::Cmd::Status{}, 5000);
+            QCOMPARE(result.status, matching ? Cli::IpcResult::Status::Ok : Cli::IpcResult::Status::Failed);
+            return;
+        }
+        auto id = ApplicationId::fromCustomId(QUuid::createUuid().toString(QUuid::Id128));
+        LocalPeer server(nullptr, id);
+        QVERIFY(!server.isClient());
+        connect(&server, &LocalPeer::messageReceived, &server, [&](const QByteArray& frame, quint64 handle) {
+            ApplicationMessage request;
+            QVERIFY(request.parse(frame));
+            const auto reply = ApplicationMessage::response(matching ? request.requestId : QStringLiteral("different-request"), true, 0,
+                                                            QJsonObject{ { "ok", true } });
+            QVERIFY(server.sendReply(handle, reply.serialize(), 5000));
+        });
+        QProcess child;
+        auto environment = QProcessEnvironment::systemEnvironment();
+        environment.insert("PRISM_TEST_REPLY_PEER", id.toString());
+        child.setProcessEnvironment(environment);
+        child.start(
+            QCoreApplication::applicationFilePath(),
+            { "ApplicationMessage_test", QStringLiteral("test_ipcReplyMustMatchRequest:%1").arg(matching ? "matched" : "mismatched") });
+        QVERIFY(child.waitForStarted(5000));
+        QTRY_VERIFY_WITH_TIMEOUT(child.state() == QProcess::NotRunning, 15000);
+        QCOMPARE(child.exitStatus(), QProcess::NormalExit);
+        QVERIFY2(child.exitCode() == 0, child.readAllStandardOutput().constData());
     }
 
     void test_modList()

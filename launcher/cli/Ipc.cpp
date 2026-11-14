@@ -36,11 +36,11 @@ IpcResult sendCommandToPeer(LocalPeer& peer, const Cli::Command& cmd, int timeou
     IpcResult result;
     bool answered = false;
 
-    const auto reply = peer.sendRequest(request.serialize(), timeoutMs, [&result, &answered](const QByteArray& payload) {
+    const auto reply = peer.sendRequest(request.serialize(), timeoutMs, [&result, &answered, requestId](const QByteArray& payload) {
         ApplicationMessage message;
         const auto parsed = message.parse(payload);
-        if (!parsed) {
-            // A broken answer - there is no point in waiting for another one.
+        if (!parsed || message.requestId != requestId) {
+            // A broken or unrelated answer cannot satisfy this request.
             return false;
         }
 
