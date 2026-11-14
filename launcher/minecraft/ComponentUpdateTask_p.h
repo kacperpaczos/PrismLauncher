@@ -23,6 +23,8 @@ struct ComponentUpdateTaskData {
     QList<RemoteLoadStatus> remoteLoadStatusList;
     bool remoteLoadSuccessful = true;
     bool aborting = false;
+    bool abortInProgress = false;
+    bool abortFailed = false;
     size_t remoteTasksInProgress = 0;
     ComponentUpdateTask::Mode mode;
     Net::Mode netmode;

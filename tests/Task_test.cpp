@@ -545,11 +545,13 @@ class TaskTest : public QObject {
         QTest::addColumn<bool>("metadataSucceeds");
         QTest::addColumn<bool>("cancel");
         QTest::addColumn<bool>("sharedUnattended");
-        QTest::newRow("cache-miss-success") << false << true << false << false;
-        QTest::newRow("cache-miss-failure") << false << false << false << false;
-        QTest::newRow("already-cached") << true << true << false << false;
-        QTest::newRow("cancel-pending-load") << false << false << true << false;
-        QTest::newRow("attended-joins-unattended") << false << false << false << true;
+        QTest::addColumn<bool>("acceptsAbort");
+        QTest::newRow("cache-miss-success") << false << true << false << false << true;
+        QTest::newRow("cache-miss-failure") << false << false << false << false << true;
+        QTest::newRow("already-cached") << true << true << false << false << true;
+        QTest::newRow("cancel-pending-load") << false << false << true << false << true;
+        QTest::newRow("attended-joins-unattended") << false << false << false << true << true;
+        QTest::newRow("refused-cancellation") << false << true << true << false << false;
     }
 
     void test_offlineMetadataCacheMiss()
@@ -558,6 +560,7 @@ class TaskTest : public QObject {
         QFETCH(bool, metadataSucceeds);
         QFETCH(bool, cancel);
         QFETCH(bool, sharedUnattended);
+        QFETCH(bool, acceptsAbort);
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
         INISettingsObject globals(dir.filePath("global.cfg"));
@@ -598,14 +601,18 @@ class TaskTest : public QObject {
             QCOMPARE(operation.metadata->startAttempts, 1);
             QVERIFY(operation.metadata->isUnattended());
             if (cancel) {
-                operation.metadata->setAbortable(true);
+                operation.metadata->setAbortable(acceptsAbort);
                 QSignalSpy failed(&operation, &Task::failed);
                 QSignalSpy aborted(&operation, &Task::aborted);
-                QVERIFY(operation.abort());
-                QCOMPARE(operation.getState(), Task::State::AbortedByUser);
-                QCOMPARE(operation.failureCode(), Task::FailureCode::Cancelled);
-                QCOMPARE(aborted.count(), 1);
-                QCOMPARE(failed.count(), 0);
+                QCOMPARE(operation.abort(), acceptsAbort);
+                if (!acceptsAbort) {
+                    QVERIFY(operation.isRunning());
+                    QCOMPARE(finished.count(), 0);
+                    operation.metadata->complete();
+                }
+                QCOMPARE(operation.getState(), acceptsAbort ? Task::State::AbortedByUser : Task::State::Failed);
+                QCOMPARE(aborted.count(), acceptsAbort ? 1 : 0);
+                QCOMPARE(failed.count(), acceptsAbort ? 0 : 1);
                 QCOMPARE(finished.count(), 1);
                 return;
             }

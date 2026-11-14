@@ -67,17 +67,24 @@ bool ComponentUpdateTask::abort()
     if (!isRunning()) {
         return true;
     }
+    if (d->aborting) {
+        return !d->abortFailed;
+    }
+    // Cancellation is requested, not necessarily accepted by every child.
     d->aborting = true;
+    d->abortInProgress = true;
     bool aborted = true;
     // Completion callbacks can clear the original status list synchronously.
     const auto pending = d->remoteLoadStatusList;
     for (const auto& status : pending) {
         if (!status.finished && status.task && !status.task->abort()) {
             aborted = false;
+            d->abortFailed = true;
         }
     }
+    d->abortInProgress = false;
     if (isRunning() && d->remoteTasksInProgress == 0) {
-        emitAborted();
+        checkIfAllFinished();
     }
     return aborted;
 }
@@ -90,6 +97,7 @@ Net::Mode ComponentUpdateTask::netMode()
 void ComponentUpdateTask::executeTask()
 {
     d->aborting = false;
+    d->abortFailed = false;
     qCDebug(instanceProfileResolveC) << "Loading components";
     setStatus(tr("Loading components"));
     loadComponents();
@@ -807,6 +815,9 @@ void ComponentUpdateTask::remoteLoadFailed(size_t taskIndex, const QString& msg)
 
 void ComponentUpdateTask::checkIfAllFinished()
 {
+    if (d->abortInProgress) {
+        return;
+    }
     setProgress(m_progress + 1, m_progressTotal);
     if (d->remoteTasksInProgress) {
         // not yet...
@@ -814,7 +825,11 @@ void ComponentUpdateTask::checkIfAllFinished()
     }
     if (d->aborting) {
         d->remoteLoadStatusList.clear();
-        emitAborted();
+        if (d->abortFailed) {
+            emitFailed(tr("Failed to abort all metadata loads."));
+        } else {
+            emitAborted();
+        }
         return;
     }
     if (d->remoteLoadSuccessful) {
