@@ -237,6 +237,36 @@ class CliParserTest : public QObject {
         }
     }
 
+    void test_modUpdateMetadataFailureIsOneEnvelope()
+    {
+        QTemporaryDir dir;
+        QVERIFY(makeFixtureInstance(dir));
+        QFile settings(dir.filePath("prismlauncher.cfg"));
+        QVERIFY(settings.open(QIODevice::WriteOnly));
+        settings.write("[General]\nProxyType=HTTP\nProxyAddr=127.0.0.1\nProxyPort=1\nMetaURLOverride=http://127.0.0.1:1/\n");
+        settings.close();
+        QFile pack(dir.filePath("instances/spike-test/mmc-pack.json"));
+        QVERIFY(pack.open(QIODevice::WriteOnly));
+        pack.write(R"({"formatVersion":1,"components":[{"uid":"net.minecraft","version":"1.21.1","cachedVersion":"1.21.1"}]})");
+        pack.close();
+        const auto mods = dir.filePath("instances/spike-test/minecraft/mods");
+        QVERIFY(QDir().mkpath(mods));
+        MMCZip::ArchiveWriter archive(mods + "/fixture.jar.disabled");
+        QVERIFY(archive.open());
+        QVERIFY(archive.addFile(QStringLiteral("fabric.mod.json"),
+                                QByteArray(R"({"schemaVersion":1,"id":"fixture","version":"1","name":"Fixture"})")));
+        QVERIFY(archive.close());
+        const auto result = runLauncher({ "-d", dir.path(), "mod", "update", "--all", "-i", "spike-test", "--force", "--no-deps" });
+        QCOMPARE(result.exitCode, int(Cli::ExitCode::Network));
+        QJsonParseError error;
+        const auto document = QJsonDocument::fromJson(result.out, &error);
+        QCOMPARE(error.error, QJsonParseError::NoError);
+        QVERIFY(document.isObject());
+        QCOMPARE(errorCode(result.out), QStringLiteral("check_failed"));
+        QVERIFY(QFile::exists(mods + "/fixture.jar.disabled"));
+        QVERIFY(!QFile::exists(mods + "/fixture.jar"));
+    }
+
     void test_groupFailureIsOneEnvelope_data()
     {
         QTest::addColumn<QStringList>("arguments");

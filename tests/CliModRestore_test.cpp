@@ -26,16 +26,98 @@
 #include <QJsonObject>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimer>
+#include "tasks/ConcurrentTask.h"
 
 #include "cli/CommandUtils.h"
 #include "cli/ModCommands.h"
 
 using namespace Cli;
 
+namespace {
+class UpdateBatchChild : public Task {
+   public:
+    UpdateBatchChild(QString path, bool succeeds, bool hangs) : m_path(std::move(path)), m_succeeds(succeeds), m_hangs(hangs) {}
+    bool abort() override
+    {
+        emitAborted();
+        return true;
+    }
+
+   protected:
+    void executeTask() override
+    {
+        if (m_hangs) {
+            return;
+        }
+        if (m_succeeds) {
+            QFile file(m_path);
+            if (!file.open(QIODevice::WriteOnly) || file.write("new-a") != 5) {
+                emitFailed("fixture write failed");
+                return;
+            }
+            file.close();
+            emitSucceeded();
+        } else {
+            emitFailed("download failed");
+        }
+    }
+
+   private:
+    QString m_path;
+    bool m_succeeds;
+    bool m_hangs;
+};
+}  // namespace
+
 class CliModRestoreTest : public QObject {
     Q_OBJECT
 
    private slots:
+    void test_actualMixedDownloadBatch_data()
+    {
+        QTest::addColumn<bool>("timeout");
+        QTest::newRow("download failure") << false;
+        QTest::newRow("timeout during download") << true;
+    }
+
+    void test_actualMixedDownloadBatch()
+    {
+        QFETCH(bool, timeout);
+        QTemporaryDir tmp;
+        const QDir dir(tmp.path());
+        QVERIFY(writeFile(dir, "A.jar.disabled", "old-a"));
+        QVERIFY(writeFile(dir, "B.jar.disabled", "old-b"));
+        auto batch = makeShared<ConcurrentTask>();
+        auto success = makeShared<UpdateBatchChild>(dir.filePath("A.jar"), true, false);
+        auto failure = makeShared<UpdateBatchChild>(dir.filePath("B.jar"), false, timeout);
+        QVERIFY(batch->addTask(success));
+        QVERIFY(batch->addTask(failure));
+        const auto result = runModUpdateBatch(batch, dir, { { "A", "A.jar.disabled", "A.jar" }, { "B", "B.jar.disabled", "B.jar" } },
+                                              timeout ? 100 : 10000, 1000);
+        QVERIFY(!result.outcome);
+        QCOMPARE(result.outcome.error().code, timeout ? Task::FailureCode::Timeout : Task::FailureCode::Failed);
+        QVERIFY(result.restoreFailures.isEmpty());
+        QCOMPARE(fileContent(dir, "A.jar.disabled"), QByteArray("new-a"));
+        QCOMPARE(fileContent(dir, "B.jar.disabled"), QByteArray("old-b"));
+        QVERIFY(!QFile::exists(dir.filePath("A.jar")));
+        QVERIFY(!QFile::exists(dir.filePath("B.jar")));
+        QVERIFY(!batch->isRunning());
+        int documents = 0;
+        QJsonObject envelope;
+        setOutputSink({ .document =
+                            [&](const QJsonDocument& doc) {
+                                ++documents;
+                                envelope = doc.object();
+                            },
+                        .text = {} });
+        const auto code = reportError(result.failure({}));
+        setOutputSink({});
+        QCOMPARE(code, ExitCode::Network);
+        QCOMPARE(documents, 1);
+        QCOMPARE(envelope.value("error").toObject().value("code").toString(), QStringLiteral("download_failed"));
+    }
+
     void restoresTheDownloadedFilesToDisabled()
     {
         QTemporaryDir tmp;

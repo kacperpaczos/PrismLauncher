@@ -1202,6 +1202,26 @@ QJsonArray restoreDisabledMods(const QDir& dir, const QList<DisabledModRename>& 
     return failed;
 }
 
+ModUpdateBatchResult runModUpdateBatch(Task::Ptr batch,
+                                       const QDir& dir,
+                                       const QList<DisabledModRename>& renames,
+                                       int timeoutMs,
+                                       int gracePeriodMs)
+{
+    auto outcome = runUnattendedTask(batch, timeoutMs, gracePeriodMs);
+    return { std::move(outcome), restoreDisabledMods(dir, renames) };
+}
+
+CliError ModUpdateBatchResult::failure(QJsonObject details) const
+{
+    details.insert(QStringLiteral("reason"), outcome.error().message);
+    return taskFailureError(CliError{ .code = ExitCode::Network,
+                                      .error = QStringLiteral("download_failed"),
+                                      .message = QStringLiteral("Could not download the updates: %1").arg(outcome.error().message),
+                                      .details = details },
+                            outcome.error());
+}
+
 /// Downloads the updates (unless it is a dry run) and waits for the model to
 /// settle. The error is returned when the downloads failed and the command
 /// has to stop - it is written by the orchestrator.
@@ -1253,7 +1273,8 @@ std::expected<bool, CliError> applyUpdates(ModFolderModel* model,
 
     // The outcome of the batch as a whole - the restoration below runs no
     // matter how the batch ended, the result is evaluated after it.
-    const auto batchResult = runUnattendedTask(download, g_NetworkTimeoutMs);
+    const auto batch = runModUpdateBatch(download, model->dir(), report.disabledRenames, g_NetworkTimeoutMs);
+    const auto& batchResult = batch.outcome;
 
     for (const auto& entry : *failed) {
         report.failed.append(entry);
@@ -1270,7 +1291,7 @@ std::expected<bool, CliError> applyUpdates(ModFolderModel* model,
     // keep the successfully downloaded mods from being disabled again. The
     // decision is made per file, on what is actually on the disk, so the
     // pairs whose download failed are skipped.
-    const auto restoreFailures = restoreDisabledMods(model->dir(), report.disabledRenames);
+    const auto& restoreFailures = batch.restoreFailures;
     if (!restoreFailures.isEmpty()) {
         report.hasRestoreFailures = true;
         for (const auto& entry : restoreFailures) {
@@ -1282,13 +1303,7 @@ std::expected<bool, CliError> applyUpdates(ModFolderModel* model,
         QJsonObject out;
         out.insert(QStringLiteral("updated"), report.updated);
         out.insert(QStringLiteral("failed"), report.failed);
-        out.insert(QStringLiteral("reason"), batchResult.error().message);
-        return std::unexpected(
-            taskFailureError(CliError{ .code = ExitCode::Network,
-                                       .error = QStringLiteral("download_failed"),
-                                       .message = QStringLiteral("Could not download the updates: %1").arg(batchResult.error().message),
-                                       .details = out },
-                             batchResult.error()));
+        return std::unexpected(batch.failure(out));
     }
 
     waitForModel(model);

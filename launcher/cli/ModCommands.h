@@ -29,6 +29,7 @@
 
 #include "cli/Commands.h"
 #include "cli/Output.h"
+#include "cli/TaskRunner.h"
 
 #include <QDir>
 #include <QJsonArray>
@@ -65,6 +66,20 @@ struct DisabledModRename {
  *          when everything was restored or skipped
  */
 QJsonArray restoreDisabledMods(const QDir& dir, const QList<DisabledModRename>& renames);
+
+struct ModUpdateBatchResult {
+    Result<void, TaskError> outcome;
+    QJsonArray restoreFailures;
+    /// Called only for an unsuccessful outcome.
+    CliError failure(QJsonObject details) const;
+};
+
+/// Restore completed files even when another child fails or the batch times out.
+ModUpdateBatchResult runModUpdateBatch(Task::Ptr batch,
+                                       const QDir& dir,
+                                       const QList<DisabledModRename>& renames,
+                                       int timeoutMs,
+                                       int gracePeriodMs = 5000);
 
 ExitCode runModCommand(CommandContext& ctx, const Cmd::ModList& cmd);
 ExitCode runModCommand(CommandContext& ctx, const Cmd::ModSearch& cmd);
