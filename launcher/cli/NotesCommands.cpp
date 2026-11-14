@@ -118,6 +118,9 @@ ExitCode runNotesCommand(CommandContext& ctx, const Cmd::NotesSet& cmd)
     if (auto code = resolveInstance(ctx.app, cmd.instance, instance); code != ExitCode::OK) {
         return code;
     }
+    if (auto code = checkInstanceRunning(instance, cmd.instance, QStringLiteral("change the instance")); code != ExitCode::OK) {
+        return code;
+    }
 
     auto text = readNotesText(cmd, ctx.app.isHeadlessRun());
     if (!text) {

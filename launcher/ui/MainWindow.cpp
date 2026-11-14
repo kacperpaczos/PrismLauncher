@@ -46,6 +46,8 @@
 #include "ui_MainWindow.h"
 
 #include <QDir>
+#include <QPointer>
+#include <QScopeGuard>
 #include <QFileInfo>
 #include <QUrl>
 #include <QUrlQuery>
@@ -1230,6 +1232,15 @@ void MainWindow::on_actionDeleteInstance_triggered()
     if (!m_selectedInstance) {
         return;
     }
+
+    const QPointer<MinecraftInstance> changingInstance(m_selectedInstance);
+    const bool wasBlocked = changingInstance->property("cliMutationBlocked").toBool();
+    changingInstance->setProperty("cliMutationBlocked", true);
+    const auto restoreMutation = qScopeGuard([changingInstance, wasBlocked] {
+        if (changingInstance) {
+            changingInstance->setProperty("cliMutationBlocked", wasBlocked);
+        }
+    });
 
     if (m_selectedInstance->isRunning()) {
         CustomMessageBox::selectable(this, tr("Cannot Delete Running Instance"),

@@ -785,11 +785,8 @@ ExitCode runModCommand(CommandContext& ctx, const Cmd::ModRemove& cmd)
     if (auto code = resolveInstance(ctx.app, cmd.instance, instance); code != ExitCode::OK) {
         return code;
     }
-    if (!cmd.force) {
-        if (auto code = checkInstanceRunning(instance, cmd.instance, QStringLiteral("remove mods"), QStringLiteral("use --force"));
-            code != ExitCode::OK) {
-            return code;
-        }
+    if (auto code = checkInstanceRunning(instance, cmd.instance, QStringLiteral("remove mods")); code != ExitCode::OK) {
+        return code;
     }
 
     ModFolderModel* model = nullptr;
@@ -1305,11 +1302,8 @@ ExitCode runModCommand(CommandContext& ctx, const Cmd::ModUpdate& cmd)
     if (auto code = resolveInstance(ctx.app, cmd.instance, instance); code != ExitCode::OK) {
         return code;
     }
-    if (!cmd.force) {
-        if (auto code = checkInstanceRunning(instance, cmd.instance, QStringLiteral("update mods"), QStringLiteral("use --force"));
-            code != ExitCode::OK) {
-            return code;
-        }
+    if (auto code = checkInstanceRunning(instance, cmd.instance, QStringLiteral("update mods")); code != ExitCode::OK) {
+        return code;
     }
 
     ModFolderModel* model = nullptr;

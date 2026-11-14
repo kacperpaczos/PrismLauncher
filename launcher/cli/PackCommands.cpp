@@ -619,12 +619,9 @@ ExitCode runPackCommand(CommandContext& ctx, const Cmd::PackRemove& cmd)
     if (auto code = resolvePackInstance(ctx, cmd.instance, instance); code != ExitCode::OK) {
         return code;
     }
-    if (!cmd.force) {
-        if (auto code = checkInstanceRunning(instance, cmd.instance, QStringLiteral("remove %1s").arg(packNoun(cmd.group)),
-                                             QStringLiteral("use --force"));
-            code != ExitCode::OK) {
-            return code;
-        }
+    if (auto code = checkInstanceRunning(instance, cmd.instance, QStringLiteral("remove %1s").arg(packNoun(cmd.group)));
+        code != ExitCode::OK) {
+        return code;
     }
 
     ResourceFolderModel* model = nullptr;

@@ -295,6 +295,11 @@ ExitCode resolveInstance(Application& app, const QString& id, MinecraftInstance*
 
 ExitCode checkInstanceRunning(MinecraftInstance* instance, const QString& instanceId, const QString& action, const QString& hint)
 {
+    if (instance->window() || instance->property("cliMutationBlocked").toBool() || !QDir(instance->instanceRoot()).exists()) {
+        return outputError(QStringLiteral("instance_busy"),
+                           QStringLiteral("The instance '%1' is open in the GUI or unavailable, refusing to %2").arg(instanceId, action),
+                           ExitCode::Conflict);
+    }
     if (!instance->isRunning()) {
         return ExitCode::OK;
     }

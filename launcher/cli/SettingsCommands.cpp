@@ -530,6 +530,10 @@ ExitCode runSettingsCommand(CommandContext& ctx, const Cmd::SettingsSet& cmd)
     if (auto code = resolveInstance(ctx.app, cmd.id, instance); code != ExitCode::OK) {
         return code;
     }
+    if (auto code = checkInstanceRunning(instance, cmd.id, QStringLiteral("change the instance")); code != ExitCode::OK) {
+        return code;
+    }
+
     auto* settings = instance->settings();
 
     // The keys and the values are checked before anything is written, so a
@@ -648,6 +652,10 @@ ExitCode runSettingsCommand(CommandContext& ctx, const Cmd::SettingsUnset& cmd)
     if (auto code = resolveInstance(ctx.app, cmd.id, instance); code != ExitCode::OK) {
         return code;
     }
+    if (auto code = checkInstanceRunning(instance, cmd.id, QStringLiteral("change the instance")); code != ExitCode::OK) {
+        return code;
+    }
+
     auto* settings = instance->settings();
 
     // The keys are checked before anything is written.

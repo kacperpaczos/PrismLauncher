@@ -360,6 +360,16 @@ fi
 # --------------------------------------------------------------------------
 # the launcher is gone - the commands work on their own
 # --------------------------------------------------------------------------
+step "mutations refuse an instance already open in the GUI editor"
+run_cmd --show "${INSTANCE_ID}"
+expect_rc 0
+run_cmd notes set "must not overwrite an open editor" -i "${INSTANCE_ID}"
+expect_rc 4
+check_json 'd["error"]["code"] == "instance_busy"'
+run_cmd mod remove missing --force -i "${INSTANCE_ID}"
+expect_rc 4
+check_json 'd["error"]["code"] == "instance_busy"'
+
 step "stopping the launcher"
 kill "${GUI_PID}" 2>/dev/null
 wait "${GUI_PID}" 2>/dev/null
