@@ -238,7 +238,7 @@ void ComponentUpdateTask::loadComponents()
     switch (result) {
         case LoadResult::LoadedLocal: {
             // Everything got loaded. Advance to dependency resolution.
-            if (!performUpdateActions()) {
+            if (performUpdateActions() != ActionResult::Done) {
                 return;
             }
             resolveDependencies(d->mode == Mode::Launch || d->netmode == Net::Mode::Offline);
@@ -590,26 +590,104 @@ struct overload : Ts... {
 template <class... Ts>
 overload(Ts...) -> overload<Ts...>;
 
-bool ComponentUpdateTask::performUpdateActions()
+ComponentUpdateTask::ActionResult ComponentUpdateTask::collectActionLoads()
 {
-    if (isUnattended()) {
-        for (const auto& component : d->m_profile->d->components) {
-            const auto action = component->getUpdateAction();
-            if (std::holds_alternative<UpdateActionChangeVersion>(action) ||
-                std::holds_alternative<UpdateActionLatestRecommendedCompatible>(action) ||
-                std::holds_alternative<UpdateActionImportantChanged>(action)) {
-                emitFailedWithCode(
-                    FailureCode::UnsupportedUnattended,
-                    tr("Automatic component update actions require synchronous metadata loading and are unsupported unattended (%1).")
-                        .arg(component->getID()));
-                return false;
+    return collectActionLoads(true);
+}
+
+ComponentUpdateTask::ActionResult ComponentUpdateTask::collectActionLoads(bool schedule)
+{
+    QList<QPair<Meta::BaseEntity::Ptr, QString>> needed;
+    for (const auto& component : d->m_profile->d->components) {
+        const auto action = component->getUpdateAction();
+        if (std::holds_alternative<UpdateActionNone>(action) || std::holds_alternative<UpdateActionRemove>(action)) {
+            continue;
+        }
+        if (!APPLICATION_DYN) {
+            component->clearUpdateAction();
+            emitFailedWithCode(FailureCode::UnsupportedUnattended, tr("Component action metadata was not prepared."));
+            return ActionResult::Failed;
+        }
+        auto index = APPLICATION->metadataIndex();
+        auto addVersion = [&](const QString& version) {
+            needed.append({ index->get(component->getID(), version), component->getID() + ':' + version });
+        };
+        if (const auto* change = std::get_if<UpdateActionChangeVersion>(&action)) {
+            addVersion(change->targetVersion);
+        } else if (const auto* important = std::get_if<UpdateActionImportantChanged>(&action)) {
+            addVersion(important->oldVersion);
+        } else if (const auto* latest = std::get_if<UpdateActionLatestRecommendedCompatible>(&action)) {
+            auto list = index->get(component->getID());
+            needed.append({ list, component->getID() });
+            if (list->isLoaded()) {
+                auto version = list->getRecommendedForParent(latest->parentUid, latest->version);
+                if (!version) {
+                    version = list->getLatestForParent(latest->parentUid, latest->version);
+                }
+                if (version) {
+                    addVersion(version->version());
+                }
             }
         }
     }
+    QSet<Meta::BaseEntity*> registered;
+    for (const auto& [entity, name] : needed) {
+        if (entity->isLoaded() || registered.contains(entity.get())) {
+            continue;
+        }
+        if (!schedule) {
+            for (const auto& component : d->m_profile->d->components) {
+                component->clearUpdateAction();
+            }
+            emitFailedWithCode(FailureCode::UnsupportedUnattended, tr("Component action metadata was not prepared: %1").arg(name));
+            return ActionResult::Failed;
+        }
+        registered.insert(entity.get());
+        auto task = entity->loadTask(d->netmode);
+        if (!task->setUnattended(true)) {
+            emitFailedWithCode(FailureCode::PolicyConflict, tr("Cannot adopt an interactive component action load."));
+            return ActionResult::Failed;
+        }
+        const size_t slot = d->remoteLoadStatusList.size();
+        connect(task.get(), &Task::succeeded, this, [this, slot] { remoteLoadSucceeded(slot); });
+        connect(task.get(), &Task::failed, this, [this, slot](const QString& reason) { remoteLoadFailed(slot, reason); });
+        connect(task.get(), &Task::aborted, this, [this, slot] { remoteLoadFailed(slot, tr("Aborted")); });
+        RemoteLoadStatus status;
+        status.type = RemoteLoadStatus::Type::Action;
+        status.task = task;
+        status.actionName = name;
+        d->remoteLoadStatusList.append(status);
+    }
+    d->remoteTasksInProgress = d->remoteLoadStatusList.size();
+    if (!d->remoteTasksInProgress) {
+        return ActionResult::Done;
+    }
+    d->remoteLoadSuccessful = true;
+    const auto pending = d->remoteLoadStatusList;
+    for (const auto& status : pending) {
+        if (!status.task->isRunning()) {
+            status.task->start();
+        }
+    }
+    return ActionResult::Pending;
+}
+
+ComponentUpdateTask::ActionResult ComponentUpdateTask::performUpdateActions()
+{
     auto& instance = d->m_profile->d->m_instance;
     bool addedActions;
     QStringList toRemove;
     do {
+        if (isUnattended()) {
+            const auto loads = collectActionLoads();
+            if (loads != ActionResult::Done) {
+                return loads;
+            }
+            // Defensive guard: the visitor below must never enter a metadata wait.
+            if (collectActionLoads(false) != ActionResult::Done) {
+                return ActionResult::Failed;
+            }
+        }
         addedActions = false;
         toRemove.clear();
         auto& components = d->m_profile->d->components;
@@ -619,6 +697,9 @@ bool ComponentUpdateTask::performUpdateActions()
                 continue;
             }
             auto action = component->getUpdateAction();
+            if (std::holds_alternative<UpdateActionNone>(action)) {
+                continue;
+            }
             auto visitor =
                 overload{ [](const UpdateActionNone&) {
                              // noop
@@ -713,9 +794,14 @@ bool ComponentUpdateTask::performUpdateActions()
             for (auto uid : toRemove) {
                 d->m_profile->remove(uid);
             }
+            if (isUnattended()) {
+                // Newly generated actions must collect their own loads before visiting.
+                addedActions = true;
+                break;
+            }
         }
     } while (addedActions);
-    return true;
+    return ActionResult::Done;
 }
 
 void ComponentUpdateTask::finalizeComponents()
@@ -835,7 +921,7 @@ void ComponentUpdateTask::checkIfAllFinished()
     if (d->remoteLoadSuccessful) {
         // nothing bad happened... clear the temp load status and proceed with looking at dependencies
         d->remoteLoadStatusList.clear();
-        if (!performUpdateActions()) {
+        if (performUpdateActions() != ActionResult::Done) {
             return;
         }
         resolveDependencies(d->mode == Mode::Launch || d->netmode == Net::Mode::Offline);
@@ -844,12 +930,19 @@ void ComponentUpdateTask::checkIfAllFinished()
         QStringList allErrorsList;
         for (auto& item : d->remoteLoadStatusList) {
             if (!item.succeeded) {
+                if (item.type == RemoteLoadStatus::Type::Action) {
+                    allErrorsList.append(tr("Could not load metadata for component action %1.").arg(item.actionName));
+                    continue;
+                }
                 const ComponentPtr component = d->m_profile->getComponent(item.PackProfileIndex);
                 allErrorsList.append(tr("Could not download metadata for %1 %2. Please change the version or try again later.")
                                          .arg(component->getName(), component->m_version));
             }
         }
         d->remoteLoadStatusList.clear();
+        for (const auto& component : d->m_profile->d->components) {
+            component->clearUpdateAction();
+        }
 
         auto allErrors = allErrorsList.join("\n");
         emitFailed(tr("Component metadata update task failed while downloading from remote server:\n%1").arg(allErrors));

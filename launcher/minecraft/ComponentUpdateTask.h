@@ -22,6 +22,8 @@ class ComponentUpdateTask : public Task {
     Net::Mode netMode();
 
    protected:
+    enum class ActionResult { Done, Pending, Failed };
+    virtual ActionResult collectActionLoads();
     enum class LoadResult { LoadedLocal, RequiresRemote };
     // Creates a metadata load without starting it; completion is coordinated by loadComponents().
     virtual LoadResult loadComponent(ComponentPtr component, Task::Ptr& loadTask, Net::Mode netmode);
@@ -32,7 +34,8 @@ class ComponentUpdateTask : public Task {
     /// collects components that are dependent on or dependencies of the component
     QList<ComponentPtr> collectTreeLinked(const QString& uid);
     void resolveDependencies(bool checkOnly);
-    bool performUpdateActions();
+    ActionResult collectActionLoads(bool schedule);
+    ActionResult performUpdateActions();
     void finalizeComponents();
 
     void remoteLoadSucceeded(size_t index);

@@ -154,6 +154,10 @@ Task::Ptr Index::loadVersion(const QString& uid, const QString& version, Net::Mo
 
 Version::Ptr Index::getLoadedVersion(const QString& uid, const QString& version)
 {
+    auto loaded = get(uid, version);
+    if (loaded->isLoaded()) {
+        return loaded;
+    }
     QEventLoop ev;
     auto task = loadVersion(uid, version);
     connect(task.get(), &Task::finished, &ev, &QEventLoop::quit);

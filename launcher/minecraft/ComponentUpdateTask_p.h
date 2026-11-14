@@ -11,11 +11,12 @@
 class PackProfile;
 
 struct RemoteLoadStatus {
-    enum class Type { Index, List, Version } type = Type::Version;
+    enum class Type { Index, List, Version, Action } type = Type::Version;
     size_t PackProfileIndex = 0;
     bool finished = false;
     bool succeeded = false;
     Task::Ptr task;
+    QString actionName;
 };
 
 struct ComponentUpdateTaskData {

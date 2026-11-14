@@ -265,6 +265,14 @@ class JoiningPackProfile : public PackProfile {
     }
 };
 
+class UnpreparedActionTask : public ComponentUpdateTask {
+   public:
+    explicit UnpreparedActionTask(PackProfile* profile) : ComponentUpdateTask(Mode::Resolution, Net::Mode::Offline, profile) {}
+
+   protected:
+    ActionResult collectActionLoads() override { return ActionResult::Done; }
+};
+
 class FlamePhaseRequest : public Net::Request {
    public:
     explicit FlamePhaseRequest(int outcome) : Net::Request(QUrl("http://localhost/unused")), m_outcome(outcome) {}
@@ -308,7 +316,7 @@ class TaskTest : public QObject {
     Q_OBJECT
 
    private slots:
-    void test_unattendedUpdateActionsRejectHiddenWaits_data()
+    void test_unpreparedActionGuardRejectsHiddenWaits_data()
     {
         QTest::addColumn<int>("kind");
         QTest::newRow("change-version") << 0;
@@ -316,7 +324,7 @@ class TaskTest : public QObject {
         QTest::newRow("important-changed") << 2;
     }
 
-    void test_unattendedUpdateActionsRejectHiddenWaits()
+    void test_unpreparedActionGuardRejectsHiddenWaits()
     {
         QFETCH(int, kind);
         QTemporaryDir dir;
@@ -343,7 +351,7 @@ class TaskTest : public QObject {
         if (kind == 2)
             component->setUpdateAction(UpdateActionImportantChanged{ "0" });
         profile->appendComponent(component);
-        OfflineComponentLoadTask task(profile);
+        UnpreparedActionTask task(profile);
         QVERIFY(task.setUnattended(true));
         QSignalSpy failed(&task, &Task::failed);
         QSignalSpy finished(&task, &Task::finished);
@@ -352,6 +360,7 @@ class TaskTest : public QObject {
         QCOMPARE(failed.count(), 1);
         QCOMPARE(finished.count(), 1);
         QCOMPARE(component->m_version, QString("1"));
+        QVERIFY(std::holds_alternative<UpdateActionNone>(component->getUpdateAction()));
     }
 
     void test_flameDownloadTerminalRouting_data()

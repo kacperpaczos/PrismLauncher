@@ -380,16 +380,28 @@ expect_rc 3
 check_json 'd["ok"] is False'
 check_json 'd["error"]["code"] == "loader_not_found"'
 
-step "version change-mc (linked metadata actions are unsupported unattended)"
+step "version change-mc"
 run_cmd version change-mc "${INSTANCE_ID}" 1.20.4
-expect_rc 1
-check_json 'd["ok"] is False'
-check_json 'd["error"]["code"] == "unsupported_unattended"'
-# Selection precedes resolution; this rejection does not roll the profile back.
+expect_rc 0
+check_json 'd["ok"] is True'
+check_json 'd["mc_version"] == "1.20.4"'
 run_cmd version show "${INSTANCE_ID}"
 expect_rc 0
 check_json 'd["mc_version"] == "1.20.4"'
 check_json 'any(c["uid"] == "net.minecraft" and c["version"] == "1.20.4" for c in d["components"])'
+# Linked requirements must migrate with Minecraft, not just its displayed version.
+python3 - "${INSTANCE_DIR}/mmc-pack.json" <<'CHECK_LINKED'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as handle:
+    components = {c["uid"]: c for c in json.load(handle)["components"]}
+requirements = components["net.minecraft"].get("cachedRequires", [])
+assert requirements, "Minecraft requirements were not loaded"
+for requirement in requirements:
+    version = requirement.get("equals") or requirement.get("suggests")
+    assert requirement["uid"] in components
+    if version:
+        assert components[requirement["uid"]]["version"] == version, requirement
+CHECK_LINKED
 
 step "version change-mc (a version that does not exist)"
 run_cmd version change-mc "${INSTANCE_ID}" does-not-exist
