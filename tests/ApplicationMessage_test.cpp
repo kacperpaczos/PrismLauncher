@@ -3,6 +3,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 #include <QTest>
+#include <QLocalSocket>
+#include <QSignalSpy>
+#include <QUuid>
+#include <future>
+#include "LocalPeer.h"
 
 #include <optional>
 #include <variant>
@@ -47,6 +52,59 @@ class ApplicationMessageTest : public QObject {
             ApplicationMessage message;
             QVERIFY2(!message.parse(input), input);
         }
+    }
+
+    void test_oversizedOutboundFramesAreRefused()
+    {
+        auto id = ApplicationId::fromCustomId(QUuid::createUuid().toString(QUuid::Id128));
+        LocalPeer peer(nullptr, id);
+        const QByteArray huge(LocalPeer::MAX_FRAME_BYTES + 1, 'x');
+        QVERIFY(!peer.sendMessage(huge, 1000));
+        bool called = false;
+        const auto reply = peer.sendRequest(huge, 1000, [&called](const QByteArray&) {
+            called = true;
+            return false;
+        });
+        QCOMPARE(reply.status, LocalPeer::ReplyStatus::Failed);
+        QVERIFY(!called);
+        QVERIFY(!peer.sendReply(1, huge, 1000));
+    }
+
+    void test_truncatedTransportFrameIsDropped_data()
+    {
+        QTest::addColumn<QByteArray>("frame");
+        QTest::addColumn<int>("delivered");
+        QTest::newRow("truncated body") << (QByteArray::fromHex("00000064") + "part") << 0;
+        QTest::newRow("truncated header") << QByteArray::fromHex("0000") << 0;
+        QTest::newRow("oversized") << QByteArray::fromHex("00800001") << 0;
+        QTest::newRow("extended length sentinel") << QByteArray::fromHex("fffffffe") << 0;
+        QTest::newRow("empty") << QByteArray::fromHex("00000000") << 0;
+        QTest::newRow("valid control") << (QByteArray::fromHex("00000002") + "{}") << 1;
+    }
+
+    void test_truncatedTransportFrameIsDropped()
+    {
+        QFETCH(QByteArray, frame);
+        QFETCH(int, delivered);
+        auto id = ApplicationId::fromCustomId(QUuid::createUuid().toString(QUuid::Id128));
+        LocalPeer peer(nullptr, id);
+        QVERIFY(!peer.isClient());
+        QSignalSpy messages(&peer, &LocalPeer::messageReceived);
+        auto sender = std::async(std::launch::async, [socketName = id.toString(), frame] {
+            QLocalSocket socket;
+            socket.connectToServer(socketName);
+            if (!socket.waitForConnected(5000)) {
+                return false;
+            }
+            socket.write(frame);
+            socket.waitForBytesWritten(5000);
+            socket.disconnectFromServer();
+            return true;
+        });
+        QTRY_VERIFY_WITH_TIMEOUT(sender.wait_for(std::chrono::milliseconds(0)) == std::future_status::ready, 10000);
+        QVERIFY(sender.get());
+        QCoreApplication::processEvents();
+        QCOMPARE(messages.count(), delivered);
     }
 
     void test_modList()

@@ -41,6 +41,7 @@
 #include "LocalPeer.h"
 #include <QCoreApplication>
 #include <QDataStream>
+#include <QDeadlineTimer>
 #include <QDir>
 #include <QLocalServer>
 #include <QLocalSocket>
@@ -79,13 +80,14 @@ enum class ReadResult {
 /// Read exactly `size` bytes from the socket.
 ReadResult readExactly(QLocalSocket& socket, char* buffer, qint64 size, int timeout)
 {
+    QDeadlineTimer deadline(timeout);
     qint64 got = 0;
     while (got < size) {
         if (socket.bytesAvailable() == 0) {
             // The data that is already in the buffer does not make
             // waitForReadyRead return - it waits for *new* data. So the
             // buffer has to be checked first.
-            if (!socket.waitForReadyRead(timeout)) {
+            if (deadline.hasExpired() || !socket.waitForReadyRead(deadline.remainingTime())) {
                 if (socket.state() != QLocalSocket::ConnectedState) {
                     // The peer closed the connection.
                     return ReadResult::Closed;
@@ -106,6 +108,7 @@ ReadResult readExactly(QLocalSocket& socket, char* buffer, qint64 size, int time
 /// Read a frame (a length prefixed payload) from the socket.
 ReadResult readFrame(QLocalSocket& socket, QByteArray& payload, int timeout)
 {
+    QDeadlineTimer deadline(timeout);
     char lengthBytes[4];
     const auto lengthResult = readExactly(socket, lengthBytes, 4, timeout);
     if (lengthResult != ReadResult::Ok) {
@@ -119,11 +122,11 @@ ReadResult readFrame(QLocalSocket& socket, QByteArray& payload, int timeout)
                            (static_cast<quint32>(static_cast<quint8>(lengthBytes[2])) << 8) |
                            static_cast<quint32>(static_cast<quint8>(lengthBytes[3]));
 
-    payload.resize(static_cast<qsizetype>(length));
-    if (length == 0) {
-        return ReadResult::Ok;
+    if (length == 0 || length > LocalPeer::MAX_FRAME_BYTES) {
+        return ReadResult::Closed;
     }
-    return readExactly(socket, payload.data(), length, timeout);
+    payload.resize(static_cast<qsizetype>(length));
+    return readExactly(socket, payload.data(), length, deadline.remainingTime());
 }
 
 /// The number of milliseconds that are left until the deadline.
@@ -234,7 +237,7 @@ bool LocalPeer::isClient()
 
 bool LocalPeer::sendMessage(const QByteArray& message, int timeout)
 {
-    if (!isClient())
+    if (message.isEmpty() || message.size() > MAX_FRAME_BYTES || !isClient())
         return false;
 
     QLocalSocket socket;
@@ -274,6 +277,10 @@ bool LocalPeer::sendMessage(const QByteArray& message, int timeout)
 
 LocalPeer::Reply LocalPeer::sendRequest(const QByteArray& message, int timeout, const std::function<bool(const QByteArray&)>& onFrame)
 {
+    if (message.isEmpty() || message.size() > MAX_FRAME_BYTES) {
+        return { ReplyStatus::Failed, {} };
+    }
+
     if (!isClient()) {
         return { ReplyStatus::Failed, {} };
     }
@@ -335,6 +342,11 @@ LocalPeer::Reply LocalPeer::sendRequest(const QByteArray& message, int timeout, 
 
 bool LocalPeer::sendReply(quint64 handle, const QByteArray& payload, int timeout)
 {
+    if (payload.isEmpty() || payload.size() > MAX_FRAME_BYTES) {
+        removeConnection(handle);
+        return false;
+    }
+
     auto socket = m_connections.value(handle, nullptr);
     if (!socket) {
         return false;
@@ -364,23 +376,9 @@ void LocalPeer::receiveConnection()
         return;
     }
 
-    while (socket->bytesAvailable() < static_cast<int>(sizeof(quint32))) {
-        socket->waitForReadyRead();
-    }
-    QDataStream ds(socket);
     QByteArray uMsg;
-    quint32 remaining;
-    ds >> remaining;
-    uMsg.resize(remaining);
-    int got = 0;
-    char* uMsgBuf = uMsg.data();
-    do {
-        got = ds.readRawData(uMsgBuf, remaining);
-        remaining -= got;
-        uMsgBuf += got;
-    } while (remaining && got >= 0 && socket->waitForReadyRead(2000));
-    if (got < 0) {
-        qWarning("QtLocalPeer: Message reception failed %s", socket->errorString().toLatin1().constData());
+    if (readFrame(*socket, uMsg, 2000) != ReadResult::Ok) {
+        qWarning("QtLocalPeer: Invalid or incomplete message frame");
         delete socket;
         return;
     }

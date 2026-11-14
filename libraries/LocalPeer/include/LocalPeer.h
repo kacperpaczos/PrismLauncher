@@ -73,6 +73,9 @@ class LocalPeer : public QObject {
     Q_OBJECT
 
    public:
+    /// Maximum encoded payload, allowing a fully escaped 1 MiB raw-text response.
+    static constexpr quint32 MAX_FRAME_BYTES = 8 * 1024 * 1024;
+
     /// The outcome of a request that was sent to the peer.
     enum class ReplyStatus {
         /// The peer answered.
