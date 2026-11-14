@@ -41,6 +41,8 @@
  */
 
 #include "Application.h"
+
+#include <QScopeGuard>
 #include "BuildConfig.h"
 
 #include "DataMigrationTask.h"
@@ -1640,6 +1642,12 @@ void Application::messageReceived(const QByteArray& message, quint64 handle)
             return;
         }
     }
+
+    const auto previousWorkingDir = Cli::clientWorkingDir();
+    if (!received.clientWorkingDir.isEmpty()) {
+        Cli::setClientWorkingDir(received.clientWorkingDir);
+    }
+    const auto restoreWorkingDir = qScopeGuard([previousWorkingDir] { Cli::setClientWorkingDir(previousWorkingDir); });
 
     if (!received.expectsReply()) {
         // A message of the first version of the protocol - the client does

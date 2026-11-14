@@ -298,7 +298,7 @@ ExitCode runInstanceCommand(CommandContext& ctx, const Cmd::InstanceCreate& cmd)
         // directory of the client - while a URL reaches the import task
         // unchanged.
         const auto source = resolveClientPath(cmd.from.value());
-        const auto url = Application::normalizeImportUrl(cmd.from.value());
+        const auto url = Application::normalizeImportUrl(source);
         if (!url.isValid()) {
             return outputError(QStringLiteral("invalid_source"),
                                QStringLiteral("'%1' is not a valid URL or file").arg(source),

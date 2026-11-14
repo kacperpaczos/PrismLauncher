@@ -80,7 +80,7 @@ LAST_RC=0
 
 run_cmd() {
     local out rc
-    out="$(QT_QPA_PLATFORM=offscreen "${PRISM_BIN}" -d "${DATA_DIR}" "$@" 2>>"${LOG_FILE}")"
+    out="$(cd "${CLIENT_CWD:-$PWD}" && QT_QPA_PLATFORM=offscreen "${PRISM_BIN}" -d "${DATA_DIR}" "$@" 2>>"${LOG_FILE}")"
     rc=$?
     LAST_OUT="${out}"
     LAST_RC="${rc}"
@@ -282,6 +282,22 @@ check_json 'd["ok"] is True'
 if ! grep -q "another note" "${INSTANCE_DIR}/instance.cfg"; then
     fail "the launcher did not write the notes of the instance"
 fi
+
+step "relative notes file resolves against the IPC client cwd"
+CLIENT_CWD="${TMP_ROOT}/client"
+mkdir -p "${CLIENT_CWD}"
+printf 'note from client cwd' > "${CLIENT_CWD}/notes.txt"
+run_cmd notes set --file notes.txt -i "${INSTANCE_ID}"
+expect_rc 0
+check_json 'd["ok"] is True'
+run_cmd notes show -i "${INSTANCE_ID}"
+expect_rc 0
+check_json 'd["notes"] == "note from client cwd"'
+CLIENT_CWD="${GAME_DIR}/logs"
+run_cmd log read -i "${INSTANCE_ID}" --file latest.log --json
+expect_rc 0
+check_json 'd["ok"] is True'
+unset CLIENT_CWD
 
 step "log read (the raw output of the launcher)"
 run_cmd log read -i "${INSTANCE_ID}"

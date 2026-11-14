@@ -9,6 +9,7 @@
 
 #include "ApplicationMessage.h"
 #include "cli/Commands.h"
+#include "cli/CommandUtils.h"
 #include "cli/Output.h"
 
 namespace {
@@ -753,6 +754,20 @@ class ApplicationMessageTest : public QObject {
         const auto decoded = roundTrip(cmd);
         QVERIFY(decoded.has_value());
         QVERIFY(*decoded == cmd);
+    }
+
+    void test_requestCarriesClientDirectoryWithoutChangingUrls()
+    {
+        const auto previous = Cli::clientWorkingDir();
+        Cli::setClientWorkingDir(QStringLiteral("/client/directory"));
+        const Cli::Cmd::Status command;
+        const auto request = ApplicationMessage::request(command, "cwd-test");
+        Cli::setClientWorkingDir(previous);
+        ApplicationMessage decoded;
+        QVERIFY(decoded.parse(request.serialize()));
+        QCOMPARE(decoded.clientWorkingDir, QStringLiteral("/client/directory"));
+        QCOMPARE(Cli::resolveClientPath("https://example.invalid/pack.zip"), QStringLiteral("https://example.invalid/pack.zip"));
+        QVERIFY(!decoded.parse(R"({"command":"status","cwd":"relative"})"));
     }
 
     void test_request_carriesTheRequestId()

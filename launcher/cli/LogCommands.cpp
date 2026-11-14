@@ -260,7 +260,8 @@ ExitCode runLogCommand(CommandContext& ctx, const Cmd::LogRead& cmd)
     }
 
     QString path;
-    if (auto code = resolveLogFile(instance, cmd.file.value_or(QLatin1String(g_DefaultLogFile)), path); code != ExitCode::OK) {
+    if (auto code = resolveLogFile(instance, cmd.file ? resolveClientPath(*cmd.file) : QString::fromLatin1(g_DefaultLogFile), path);
+        code != ExitCode::OK) {
         return code;
     }
 
@@ -359,7 +360,8 @@ ExitCode runLogCommand(CommandContext& ctx, const Cmd::LogUpload& cmd)
     }
 
     QString path;
-    if (auto code = resolveLogFile(instance, cmd.file.value_or(QLatin1String(g_DefaultLogFile)), path); code != ExitCode::OK) {
+    if (auto code = resolveLogFile(instance, cmd.file ? resolveClientPath(*cmd.file) : QString::fromLatin1(g_DefaultLogFile), path);
+        code != ExitCode::OK) {
         return code;
     }
 

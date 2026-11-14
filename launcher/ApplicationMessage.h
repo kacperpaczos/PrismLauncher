@@ -34,6 +34,8 @@ struct ApplicationMessage {
     QString requestId;
     /// The command of a request.
     QString command;
+    /// The originating client directory, before the launcher changes cwd.
+    QString clientWorkingDir;
     /// The arguments of a request.
     QHash<QString, QString> args;
 

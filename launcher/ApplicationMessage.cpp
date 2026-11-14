@@ -35,11 +35,13 @@
 
 #include "ApplicationMessage.h"
 
+#include <QDir>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QStringList>
 #include <variant>
 #include "Json.h"
+#include "cli/CommandUtils.h"
 #include "Result.h"
 
 namespace {
@@ -198,6 +200,10 @@ Result<> ApplicationMessage::parse(const QByteArray& input)
 
     requestId = root.value("requestId").toString();
     command = root.value("command").toString();
+    clientWorkingDir = root.value("cwd").toString();
+    if (root.contains("cwd") && (!root.value("cwd").isString() || !QDir::isAbsolutePath(clientWorkingDir))) {
+        return std::unexpected(QStringLiteral("Invalid client working directory"));
+    }
     args.clear();
 
     auto parsedArgs = root.value("args").toObject();
@@ -230,6 +236,9 @@ QByteArray ApplicationMessage::serialize() const
                 root.insert("requestId", requestId);
             }
             root.insert("command", command);
+            if (!clientWorkingDir.isEmpty()) {
+                root.insert("cwd", clientWorkingDir);
+            }
             QJsonObject outArgs;
             for (auto iter = args.constBegin(); iter != args.constEnd(); iter++) {
                 outArgs.insert(iter.key(), iter.value());
@@ -1409,6 +1418,7 @@ ApplicationMessage ApplicationMessage::request(const Cli::Command& cmd, const QS
     auto message = fromCliCommand(cmd);
     message.type = ApplicationMessageType::Request;
     message.requestId = requestId;
+    message.clientWorkingDir = Cli::clientWorkingDir();
     return message;
 }
 
