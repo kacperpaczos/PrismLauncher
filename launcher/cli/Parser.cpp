@@ -1345,8 +1345,9 @@ void LogCli::addLogArgs(CLI::App& app)
         //           [--level <level>] [--json]
         auto* read = log->add_subcommand("read", "Read a log file of an instance.");
         addInstanceOption(read, readInstance, /*required=*/true);
-        readFile = read->add_option("--file", readFileValue, "Path of the log, relative to the game root of the instance.")
-                       ->option_text("path");
+        readFile =
+            read->add_option("--file", readFileValue, "Path of the log: game-root-relative first, then client-cwd-relative if it exists.")
+                ->option_text("path");
         readHead = read->add_option("--head", readHeadPosition, "Read the first N lines of the log.")
                        ->option_text("N")
                        ->check(CLI::Range(1, 1000000));
@@ -1366,8 +1367,10 @@ void LogCli::addLogArgs(CLI::App& app)
         // log upload -i <instance> [--file <path>] [--service <service>] [--anonymize] [-y|--yes] [--json]
         auto* upload = log->add_subcommand("upload", "Upload a log file of an instance.");
         addInstanceOption(upload, uploadInstance, /*required=*/true);
-        uploadFile = upload->add_option("--file", uploadFileValue, "Path of the log, relative to the game root of the instance.")
-                          ->option_text("path");
+        uploadFile =
+            upload
+                ->add_option("--file", uploadFileValue, "Path of the log: game-root-relative first, then client-cwd-relative if it exists.")
+                ->option_text("path");
         uploadService = upload->add_option("--service", uploadServiceValue, "The paste service the log is uploaded to.")
                             ->option_text("service")
                             ->check(CLI::IsMember({ "mclogs", "paste.gg", "0x0.st", "hastebin" }));

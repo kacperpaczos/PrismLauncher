@@ -182,6 +182,9 @@ ExitCode resolveLogFile(MinecraftInstance* instance, const QString& path, QStrin
     QFileInfo info(path);
     if (!info.isAbsolute()) {
         info = QFileInfo(FS::PathCombine(instance->gameRoot(), path));
+        if (!info.exists() || !info.isFile()) {
+            info = QFileInfo(resolveClientPath(path));
+        }
     }
     info = QFileInfo(info.absoluteFilePath());
     if (!info.exists() || !info.isFile()) {
@@ -260,8 +263,7 @@ ExitCode runLogCommand(CommandContext& ctx, const Cmd::LogRead& cmd)
     }
 
     QString path;
-    if (auto code = resolveLogFile(instance, cmd.file ? resolveClientPath(*cmd.file) : QString::fromLatin1(g_DefaultLogFile), path);
-        code != ExitCode::OK) {
+    if (auto code = resolveLogFile(instance, cmd.file.value_or(QString::fromLatin1(g_DefaultLogFile)), path); code != ExitCode::OK) {
         return code;
     }
 
@@ -392,8 +394,7 @@ ExitCode runLogCommand(CommandContext& ctx, const Cmd::LogUpload& cmd)
     }
 
     QString path;
-    if (auto code = resolveLogFile(instance, cmd.file ? resolveClientPath(*cmd.file) : QString::fromLatin1(g_DefaultLogFile), path);
-        code != ExitCode::OK) {
+    if (auto code = resolveLogFile(instance, cmd.file.value_or(QString::fromLatin1(g_DefaultLogFile)), path); code != ExitCode::OK) {
         return code;
     }
 

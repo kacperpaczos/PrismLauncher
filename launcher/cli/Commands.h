@@ -485,7 +485,7 @@ struct ServerRemove {
 //
 // The logs of an instance live in the folders that the launcher searches for
 // logs (`crash-reports`, `logs` and the game root itself). They are addressed
-// by their path, relative to the game root.
+// by their path, game-root-relative first, then client-cwd-relative if it exists.
 
 struct LogList {
     QString instance;
@@ -494,7 +494,7 @@ struct LogList {
 
 struct LogRead {
     QString instance;
-    /// The path of the log, relative to the game root of the instance.
+    /// The path of the log, game-root-relative first, then client-cwd-relative if it exists of the instance.
     std::optional<QString> file;
     /// The number of the lines to read from the beginning of the log.
     std::optional<int> head;
@@ -511,7 +511,7 @@ struct LogRead {
 
 struct LogUpload {
     QString instance;
-    /// The path of the log, relative to the game root of the instance.
+    /// The path of the log, game-root-relative first, then client-cwd-relative if it exists of the instance.
     std::optional<QString> file;
     /// The paste service the log is uploaded to.
     QString service = QStringLiteral("mclogs");

@@ -495,6 +495,11 @@ if ! printf '%s' "${LAST_OUT}" | grep -q "Starting minecraft"; then
     fail "the raw lines of the log were not written to the output"
 fi
 
+step "log read (client cwd fallback)"
+run_cmd_in "${GAME_DIR}/logs" log read -i "${INSTANCE_ID}" --file latest.log --json
+expect_rc 0
+check_json 'd["ok"] is True'
+
 step "log read --json"
 run_cmd log read -i "${INSTANCE_ID}" --json
 expect_rc 0
@@ -532,7 +537,7 @@ import sys
 with gzip.open(sys.argv[1], "wt") as handle:
     handle.write("a line of an old log\n")
 GZPY
-run_cmd log read -i "${INSTANCE_ID}" --file "${GAME_DIR}/logs/old.log.gz"
+run_cmd log read -i "${INSTANCE_ID}" --file "logs/old.log.gz"
 expect_rc 0
 if ! echo "${LAST_OUT}" | grep -q "a line of an old log"; then
     fail "the gzipped log was not read: ${LAST_OUT}"
@@ -540,13 +545,13 @@ fi
 
 step "log read (a gzipped log that cannot be decompressed)"
 printf 'not a gzip file' > "${GAME_DIR}/logs/broken.log.gz"
-run_cmd log read -i "${INSTANCE_ID}" --file "${GAME_DIR}/logs/broken.log.gz"
+run_cmd log read -i "${INSTANCE_ID}" --file "logs/broken.log.gz"
 expect_rc 5
 check_json 'd["ok"] is False'
 check_json 'd["error"]["code"] == "log_not_read"'
 
 step "log read (a log that does not exist)"
-run_cmd log read -i "${INSTANCE_ID}" --file "${GAME_DIR}/logs/nope.log"
+run_cmd log read -i "${INSTANCE_ID}" --file "logs/nope.log"
 expect_rc 3
 check_json 'd["ok"] is False'
 check_json 'd["error"]["code"] == "log_not_found"'
