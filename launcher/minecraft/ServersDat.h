@@ -119,6 +119,10 @@ class ServersDat {
     /// Write the servers back to the file. Refuses to write a corrupted file.
     bool save();
 
+    /// Register unsaved GUI edits so synchronous CLI mutations can refuse them.
+    void setSavePending(bool pending);
+    static bool hasPendingSave(const QString& path);
+
     const QList<Server>& servers() const { return m_servers; }
     QList<Server>& servers() { return m_servers; }
 
@@ -128,6 +132,8 @@ class ServersDat {
     bool removeAt(int index);
 
    private:
+    struct PendingSave;
+    std::unique_ptr<PendingSave> m_pendingSave;
     QString m_path;
     QList<Server> m_servers;
     State m_state = State::Missing;

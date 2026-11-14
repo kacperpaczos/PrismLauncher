@@ -390,6 +390,7 @@ class ServersModel : public QAbstractListModel {
         }
         if (!m_dirty) {
             m_dirty = true;
+            m_dat.setSavePending(true);
             qDebug() << "Server list save is scheduled for" << m_path;
         }
         m_saveTimer.start();
@@ -398,6 +399,7 @@ class ServersModel : public QAbstractListModel {
     void cancelSave()
     {
         m_dirty = false;
+        m_dat.setSavePending(false);
         m_saveTimer.stop();
     }
 

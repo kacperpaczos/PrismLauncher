@@ -120,6 +120,11 @@ ExitCode loadServers(MinecraftInstance* instance, std::optional<ServersDat>& dat
 /// Write the server list of an instance back to its file.
 ExitCode saveServers(ServersDat& dat)
 {
+    if (ServersDat::hasPendingSave(dat.path())) {
+        return outputError(QStringLiteral("server_list_busy"),
+                           QStringLiteral("The GUI has unsaved changes to this server list; wait for them to be saved"),
+                           ExitCode::Conflict);
+    }
     if (!dat.save()) {
         return outputError(QStringLiteral("save_failed"), QStringLiteral("The server list could not be written to '%1'").arg(dat.path()), ExitCode::Generic);
     }

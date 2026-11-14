@@ -25,6 +25,8 @@
 #include <PSaveFile.h>
 
 #include <QFile>
+#include <QHash>
+#include <QDir>
 #include <QFileInfo>
 
 #include <tag_compound.h>
@@ -93,6 +95,41 @@ void Server::serialize(nbt::tag_compound& server) const
     if (m_acceptsTextures != AcceptsTextures::ASK) {
         server.insert("acceptTextures", nbt::tag_byte(m_acceptsTextures == AcceptsTextures::ALWAYS));
     }
+}
+
+namespace {
+QHash<QString, int> pendingServerSaves;
+QString serverSaveKey(const QString& path)
+{
+    const QFileInfo info(path);
+    const auto parent = QFileInfo(info.absolutePath()).canonicalFilePath();
+    return QDir(parent.isEmpty() ? info.absolutePath() : parent).filePath(info.fileName());
+}
+}  // namespace
+
+struct ServersDat::PendingSave {
+    explicit PendingSave(const QString& path) : key(serverSaveKey(path)) { ++pendingServerSaves[key]; }
+    ~PendingSave()
+    {
+        if (--pendingServerSaves[key] == 0) {
+            pendingServerSaves.remove(key);
+        }
+    }
+    QString key;
+};
+
+void ServersDat::setSavePending(bool pending)
+{
+    if (pending && !m_pendingSave) {
+        m_pendingSave = std::make_unique<PendingSave>(m_path);
+    } else if (!pending) {
+        m_pendingSave.reset();
+    }
+}
+
+bool ServersDat::hasPendingSave(const QString& path)
+{
+    return pendingServerSaves.contains(serverSaveKey(path));
 }
 
 ServersDat::ServersDat(const QString& path) : m_path(path) {}

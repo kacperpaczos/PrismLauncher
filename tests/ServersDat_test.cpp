@@ -39,6 +39,25 @@ class ServersDatTest : public QObject {
     Q_OBJECT
 
    private slots:
+    void test_pendingGuiSaveTracksPathAndLifetime()
+    {
+        QTemporaryDir dir;
+        const auto path = dir.filePath("servers.dat");
+        QVERIFY(!ServersDat::hasPendingSave(path));
+        {
+            ServersDat gui(path);
+            gui.setSavePending(true);
+            QVERIFY(ServersDat::hasPendingSave(dir.filePath("./servers.dat")));
+            ServersDat other(path);
+            other.setSavePending(true);
+            gui.setSavePending(false);
+            QVERIFY(ServersDat::hasPendingSave(path));
+            ServersDat moved(std::move(other));
+            QVERIFY(ServersDat::hasPendingSave(path));
+        }
+        QVERIFY(!ServersDat::hasPendingSave(path));
+    }
+
     void test_missingFileIsEmpty()
     {
         QTemporaryDir dir;
