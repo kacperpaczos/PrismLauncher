@@ -308,6 +308,52 @@ class TaskTest : public QObject {
     Q_OBJECT
 
    private slots:
+    void test_unattendedUpdateActionsRejectHiddenWaits_data()
+    {
+        QTest::addColumn<int>("kind");
+        QTest::newRow("change-version") << 0;
+        QTest::newRow("latest-compatible") << 1;
+        QTest::newRow("important-changed") << 2;
+    }
+
+    void test_unattendedUpdateActionsRejectHiddenWaits()
+    {
+        QFETCH(int, kind);
+        QTemporaryDir dir;
+        INISettingsObject globals(dir.filePath("global.cfg"));
+        for (const auto* name :
+             { "ShowGameTime", "RecordGameTime", "PreLoadCommand", "PreLaunchCommand", "WrapperCommand", "PostExitCommand", "ShowConsole",
+               "AutoCloseConsole", "ShowConsoleOnError", "LogPrePostOutput", "ConsoleMaxLines", "ConsoleOverflowStop" }) {
+            globals.registerSetting(name, false);
+        }
+        auto settings = std::make_unique<INISettingsObject>(dir.filePath("instance.cfg"));
+        settings->registerSetting("UseLatestMinecraftVersion", false);
+        EnvironmentlessInstance instance(&globals, std::move(settings), dir.path());
+        auto* profile = instance.getPackProfile();
+        auto component = makeShared<Component>(profile, "test.component");
+        component->m_loaded = true;
+        component->m_version = "1";
+        component->m_file = std::make_shared<VersionFile>();
+        component->m_file->uid = "test.component";
+        component->m_file->version = "1";
+        if (kind == 0)
+            component->setUpdateAction(UpdateActionChangeVersion{ "2" });
+        if (kind == 1)
+            component->setUpdateAction(UpdateActionLatestRecommendedCompatible{ "parent", "parent", "2" });
+        if (kind == 2)
+            component->setUpdateAction(UpdateActionImportantChanged{ "0" });
+        profile->appendComponent(component);
+        OfflineComponentLoadTask task(profile);
+        QVERIFY(task.setUnattended(true));
+        QSignalSpy failed(&task, &Task::failed);
+        QSignalSpy finished(&task, &Task::finished);
+        task.start();
+        QCOMPARE(task.failureCode(), Task::FailureCode::UnsupportedUnattended);
+        QCOMPARE(failed.count(), 1);
+        QCOMPARE(finished.count(), 1);
+        QCOMPARE(component->m_version, QString("1"));
+    }
+
     void test_flameDownloadTerminalRouting_data()
     {
         QTest::addColumn<int>("outcome");

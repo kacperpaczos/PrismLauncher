@@ -207,3 +207,12 @@ Import responses after task execution include `warnings`, an array of strings
 strings carry optional-file defaults, kept names/saves, untrusted-file notices
 and child warnings through staging, including over IPC. Machine error codes
 remain in `error.code`; warning text is for display and must not be parsed.
+
+Unattended component resolution also rejects ChangeVersion,
+LatestRecommendedCompatible and ImportantChanged update actions before visiting
+any action. Their GUI implementations call waitLoadMeta, waitToLoad or
+getLoadedVersion with nested event loops. No such action is processed after the
+UnsupportedUnattended result; GUI callers retain the existing implementation.
+Version selection may already have changed the profile before resolution starts;
+this rejection is not a rollback. Reworking those actions as owned asynchronous
+steps remains necessary to support automatic linked-version updates unattended.

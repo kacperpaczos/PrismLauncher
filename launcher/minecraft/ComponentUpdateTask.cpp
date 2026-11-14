@@ -230,7 +230,9 @@ void ComponentUpdateTask::loadComponents()
     switch (result) {
         case LoadResult::LoadedLocal: {
             // Everything got loaded. Advance to dependency resolution.
-            performUpdateActions();
+            if (!performUpdateActions()) {
+                return;
+            }
             resolveDependencies(d->mode == Mode::Launch || d->netmode == Net::Mode::Offline);
             return;
         }
@@ -580,8 +582,22 @@ struct overload : Ts... {
 template <class... Ts>
 overload(Ts...) -> overload<Ts...>;
 
-void ComponentUpdateTask::performUpdateActions()
+bool ComponentUpdateTask::performUpdateActions()
 {
+    if (isUnattended()) {
+        for (const auto& component : d->m_profile->d->components) {
+            const auto action = component->getUpdateAction();
+            if (std::holds_alternative<UpdateActionChangeVersion>(action) ||
+                std::holds_alternative<UpdateActionLatestRecommendedCompatible>(action) ||
+                std::holds_alternative<UpdateActionImportantChanged>(action)) {
+                emitFailedWithCode(
+                    FailureCode::UnsupportedUnattended,
+                    tr("Automatic component update actions require synchronous metadata loading and are unsupported unattended (%1).")
+                        .arg(component->getID()));
+                return false;
+            }
+        }
+    }
     auto& instance = d->m_profile->d->m_instance;
     bool addedActions;
     QStringList toRemove;
@@ -691,6 +707,7 @@ void ComponentUpdateTask::performUpdateActions()
             }
         }
     } while (addedActions);
+    return true;
 }
 
 void ComponentUpdateTask::finalizeComponents()
@@ -803,7 +820,9 @@ void ComponentUpdateTask::checkIfAllFinished()
     if (d->remoteLoadSuccessful) {
         // nothing bad happened... clear the temp load status and proceed with looking at dependencies
         d->remoteLoadStatusList.clear();
-        performUpdateActions();
+        if (!performUpdateActions()) {
+            return;
+        }
         resolveDependencies(d->mode == Mode::Launch || d->netmode == Net::Mode::Offline);
     } else {
         // remote load failed... report error and bail

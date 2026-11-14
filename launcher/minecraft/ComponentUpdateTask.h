@@ -32,7 +32,7 @@ class ComponentUpdateTask : public Task {
     /// collects components that are dependent on or dependencies of the component
     QList<ComponentPtr> collectTreeLinked(const QString& uid);
     void resolveDependencies(bool checkOnly);
-    void performUpdateActions();
+    bool performUpdateActions();
     void finalizeComponents();
 
     void remoteLoadSucceeded(size_t index);
