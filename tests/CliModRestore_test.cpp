@@ -97,7 +97,7 @@ class CliModRestoreTest : public QObject {
         QVERIFY(batch->addTask(success));
         QVERIFY(batch->addTask(failure));
         const auto result = runModUpdateBatch(batch, dir, { { "A", "A.jar.disabled", "A.jar" }, { "B", "B.jar.disabled", "B.jar" } },
-                                              timeout ? 100 : 10000, 1000, { success, failure });
+                                              timeout ? 1000 : 10000, 1000, { success, failure });
         QVERIFY(!result.outcome);
         QCOMPARE(result.outcome.error().code, timeout ? Task::FailureCode::Timeout : Task::FailureCode::Failed);
         QVERIFY(result.restoreFailures.isEmpty());
@@ -114,11 +114,26 @@ class CliModRestoreTest : public QObject {
                                 envelope = doc.object();
                             },
                         .text = {} });
-        const auto code = reportError(result.failure({}));
+        auto pack = std::make_shared<ModPlatform::IndexedPack>();
+        pack->slug = "dependency";
+        pack->addonId = "project";
+        ModPlatform::IndexedVersion version;
+        version.fileId = "version";
+        version.fileName = "dependency.jar";
+        const auto dependencies = modUpdateDependencyReport({ { pack, version, "requiring-version", success },
+                                                              { pack, version, "requiring-version", failure },
+                                                              { pack, version, "dry-run", Task::Ptr{} } });
+        const auto code = reportError(result.failure({ { "dependencies", dependencies } }));
         setOutputSink({});
         QCOMPARE(code, partial ? ExitCode::Generic : ExitCode::Network);
         QCOMPARE(result.completed, partial ? 1 : 0);
         QCOMPARE(envelope.value("partial").toBool(), partial);
+        const auto report = envelope.value("dependencies").toArray();
+        QCOMPARE(report.size(), 3);
+        QCOMPARE(report.at(0).toObject().value("installed").toBool(), partial);
+        QCOMPARE(report.at(1).toObject().value("installed").toBool(), false);
+        QCOMPARE(report.at(2).toObject().value("installed").toBool(), false);
+        QCOMPARE(report.at(0).toObject().value("version_id").toString(), QStringLiteral("version"));
         QCOMPARE(documents, 1);
         QCOMPARE(envelope.value("error").toObject().value("code").toString(), QStringLiteral("download_failed"));
     }

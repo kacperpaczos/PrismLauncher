@@ -862,19 +862,6 @@ ExitCode runModCommand(CommandContext& ctx, const Cmd::ModDisable& cmd)
     return runEnableDisable(ctx, cmd.targets, cmd.instance, cmd.recursive, EnableAction::DISABLE);
 }
 
-/// A dependency that was resolved for an update.
-struct ResolvedDependency {
-    /// The project of the dependency.
-    ModPlatform::IndexedPack::Ptr pack;
-    /// The version of the dependency that was resolved.
-    ModPlatform::IndexedVersion version;
-    /// The version of the mod that requires the dependency - it is reported to
-    /// the provider.
-    QString dependentOn;
-    /// Whether the dependency was installed.
-    bool installed = false;
-};
-
 /// The outcome of one `mod update` run - the arrays the command reports and
 /// the flags that decide its exit code.
 struct ModUpdateReport {
@@ -893,7 +880,7 @@ struct ModUpdateReport {
     /// disabled before the update.
     QList<DisabledModRename> disabledRenames;
     /// The dependencies that were resolved for the update.
-    QList<ResolvedDependency> resolvedDependencies;
+    QList<ModUpdateDependency> resolvedDependencies;
 };
 
 /// Resolves the mods an update applies to - every mod (`--all`) or the mods
@@ -1133,7 +1120,7 @@ std::expected<QList<shared_qobject_ptr<ResourceDownloadTask>>, CliError> checkUp
                 if (!dependency || !dependency->pack) {
                     continue;
                 }
-                ResolvedDependency resolved;
+                ModUpdateDependency resolved;
                 resolved.pack = dependency->pack;
                 resolved.version = dependency->version;
                 // The version of the mod that requires the dependency is
@@ -1203,6 +1190,22 @@ QJsonArray restoreDisabledMods(const QDir& dir, const QList<DisabledModRename>& 
     return failed;
 }
 
+QJsonArray modUpdateDependencyReport(const QList<ModUpdateDependency>& dependencies)
+{
+    QJsonArray entries;
+    for (const auto& dependency : dependencies) {
+        QJsonObject entry;
+        entry.insert(QStringLiteral("slug"), normalizedSlug(dependency.pack->slug));
+        entry.insert(QStringLiteral("project_id"), dependency.pack->addonId.toString());
+        entry.insert(QStringLiteral("version_id"), dependency.version.fileId.toString());
+        entry.insert(QStringLiteral("version_number"), dependency.version.versionNumber);
+        entry.insert(QStringLiteral("file"), dependency.version.fileName);
+        entry.insert(QStringLiteral("installed"), dependency.download && dependency.download->wasSuccessful());
+        entries.append(entry);
+    }
+    return entries;
+}
+
 ModUpdateBatchResult runModUpdateBatch(Task::Ptr batch,
                                        const QDir& dir,
                                        const QList<DisabledModRename>& renames,
@@ -1257,7 +1260,7 @@ std::expected<bool, CliError> applyUpdates(ModFolderModel* model,
     // part of the same batch of downloads.
     bool hasDependencies = false;
     if (!cmd.noDeps) {
-        for (const auto& dependency : report.resolvedDependencies) {
+        for (auto& dependency : report.resolvedDependencies) {
             const auto slug = normalizedSlug(dependency.pack->slug);
             const auto fileName = dependency.version.fileName;
             auto task = makeShared<ResourceDownloadTask>(
@@ -1269,6 +1272,7 @@ std::expected<bool, CliError> applyUpdates(ModFolderModel* model,
                 entry.insert(QStringLiteral("reason"), reason);
                 failed->append(entry);
             });
+            dependency.download = task;
             download->addTask(task);
             children.append(task);
             hasDependencies = true;
@@ -1289,12 +1293,6 @@ std::expected<bool, CliError> applyUpdates(ModFolderModel* model,
     for (const auto& entry : *failed) {
         report.failed.append(entry);
     }
-    if (batchResult) {
-        // The dependencies that were part of the batch are installed.
-        for (auto& dependency : report.resolvedDependencies) {
-            dependency.installed = true;
-        }
-    }
 
     // The mods that were disabled before the update have to stay disabled -
     // whether the batch succeeded or not: a download that failed must not
@@ -1313,6 +1311,7 @@ std::expected<bool, CliError> applyUpdates(ModFolderModel* model,
         QJsonObject out;
         out.insert(QStringLiteral("updated"), report.updated);
         out.insert(QStringLiteral("failed"), report.failed);
+        out.insert(QStringLiteral("dependencies"), modUpdateDependencyReport(report.resolvedDependencies));
         return std::unexpected(batch.failure(out));
     }
 
@@ -1380,18 +1379,7 @@ ExitCode runModCommand(CommandContext& ctx, const Cmd::ModUpdate& cmd)
     out.insert(QStringLiteral("up_to_date"), report.upToDate);
     out.insert(QStringLiteral("skipped"), report.skipped);
     out.insert(QStringLiteral("failed"), report.failed);
-    QJsonArray dependencies;
-    for (const auto& dependency : report.resolvedDependencies) {
-        QJsonObject entry;
-        entry.insert(QStringLiteral("slug"), normalizedSlug(dependency.pack->slug));
-        entry.insert(QStringLiteral("project_id"), dependency.pack->addonId.toString());
-        entry.insert(QStringLiteral("version_id"), dependency.version.fileId.toString());
-        entry.insert(QStringLiteral("version_number"), dependency.version.versionNumber);
-        entry.insert(QStringLiteral("file"), dependency.version.fileName);
-        entry.insert(QStringLiteral("installed"), dependency.installed);
-        dependencies.append(entry);
-    }
-    out.insert(QStringLiteral("dependencies"), dependencies);
+    out.insert(QStringLiteral("dependencies"), modUpdateDependencyReport(report.resolvedDependencies));
     if (report.hasUnresolvedTargets) {
         // Some of the targets did not match a mod - the mods that were found
         // are updated anyway, but the command reports the failure.

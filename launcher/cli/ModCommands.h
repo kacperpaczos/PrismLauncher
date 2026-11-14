@@ -30,6 +30,7 @@
 #include "cli/Commands.h"
 #include "cli/Output.h"
 #include "cli/TaskRunner.h"
+#include "modplatform/ModIndex.h"
 
 #include <QDir>
 #include <QJsonArray>
@@ -66,6 +67,16 @@ struct DisabledModRename {
  *          when everything was restored or skipped
  */
 QJsonArray restoreDisabledMods(const QDir& dir, const QList<DisabledModRename>& renames);
+
+/// A resolved dependency and its own download acknowledgement, independent of siblings.
+struct ModUpdateDependency {
+    ModPlatform::IndexedPack::Ptr pack;
+    ModPlatform::IndexedVersion version;
+    QString dependentOn;
+    Task::Ptr download;
+};
+
+QJsonArray modUpdateDependencyReport(const QList<ModUpdateDependency>& dependencies);
 
 struct ModUpdateBatchResult {
     Result<void, TaskError> outcome;
