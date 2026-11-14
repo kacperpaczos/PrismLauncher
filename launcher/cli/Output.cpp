@@ -153,19 +153,6 @@ namespace {
 /// UTF-8 encoding of the text.
 constexpr qsizetype g_MaxCapturedTextBytes = 1024 * 1024;
 
-/// The size of the UTF-8 encoding of a character.
-qsizetype utf8Size(QChar ch)
-{
-    const auto code = ch.unicode();
-    if (code < 0x80) {
-        return 1;
-    }
-    if (code < 0x800) {
-        return 2;
-    }
-    return 3;
-}
-
 /**
  * The text, cut so that the UTF-8 encoding of it is at most `room` bytes
  * long.
@@ -174,21 +161,15 @@ qsizetype utf8Size(QChar ch)
  */
 QString cutToBytes(const QString& text, qsizetype room)
 {
-    if (text.toUtf8().size() <= room) {
+    const auto bytes = text.toUtf8();
+    if (bytes.size() <= room) {
         return text;
     }
-
-    qsizetype used = 0;
-    qsizetype count = 0;
-    for (const auto ch : text) {
-        const auto size = utf8Size(ch);
-        if (used + size > room) {
-            break;
-        }
-        used += size;
-        ++count;
+    qsizetype count = room;
+    while (count > 0 && (static_cast<unsigned char>(bytes.at(count)) & 0xc0) == 0x80) {
+        --count;
     }
-    return text.left(count);
+    return QString::fromUtf8(bytes.constData(), count);
 }
 
 }  // namespace

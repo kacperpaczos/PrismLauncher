@@ -301,6 +301,19 @@ class CliOutputTest : public QObject {
         QVERIFY(raw.isEmpty());
     }
 
+    void test_captureKeepsWholeSupplementaryCharacters()
+    {
+        for (qsizetype room = 0; room <= 4; ++room) {
+            Cli::OutputCapture capture;
+            const QString prefix(1024 * 1024 - room, QLatin1Char('x'));
+            const QString emoji = QString::fromUtf8("\xF0\x9F\x98\x80");
+            Cli::outputText(prefix + emoji + QStringLiteral("suffix"));
+            const auto text = capture.result().value("text").toString();
+            QCOMPARE(text, prefix + (room == 4 ? emoji : QString()));
+            QVERIFY(text.toUtf8().size() <= 1024 * 1024);
+        }
+    }
+
     void test_outputSink_restoredAfterScope()
     {
         const QByteArray raw = captureStdout([] {
