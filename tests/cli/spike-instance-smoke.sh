@@ -380,11 +380,12 @@ expect_rc 3
 check_json 'd["ok"] is False'
 check_json 'd["error"]["code"] == "loader_not_found"'
 
-step "version change-mc"
+step "version change-mc (linked metadata actions are unsupported unattended)"
 run_cmd version change-mc "${INSTANCE_ID}" 1.20.4
-expect_rc 0
-check_json 'd["ok"] is True'
-check_json 'd["mc_version"] == "1.20.4"'
+expect_rc 1
+check_json 'd["ok"] is False'
+check_json 'd["error"]["code"] == "unsupported_unattended"'
+# Selection precedes resolution; this rejection does not roll the profile back.
 run_cmd version show "${INSTANCE_ID}"
 expect_rc 0
 check_json 'd["mc_version"] == "1.20.4"'
