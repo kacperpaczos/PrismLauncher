@@ -245,7 +245,7 @@ class CliParserTest : public QObject {
         QCOMPARE(parseError.error, QJsonParseError::NoError);
         QVERIFY(document.isObject());
         if (download) {
-            QCOMPARE(result.exitCode, int(Cli::ExitCode::Conflict));
+            QCOMPARE(result.exitCode, int(Cli::ExitCode::Network));
             QCOMPARE(errorCode(result.out), QString("download_failed"));
             QCOMPARE(document.object().value("ok").toBool(), false);
         } else {

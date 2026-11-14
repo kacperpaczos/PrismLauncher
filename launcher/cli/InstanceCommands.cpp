@@ -341,7 +341,7 @@ ExitCode runInstanceCommand(CommandContext& ctx, const Cmd::InstanceCreate& cmd)
         }
 
         if (cmd.download) {
-            if (auto code = downloadInstanceFiles(ctx, instance, ExitCode::Conflict, decisions); code != ExitCode::OK) {
+            if (auto code = downloadInstanceFiles(ctx, instance, ExitCode::Network, decisions); code != ExitCode::OK) {
                 return code;
             }
         }
@@ -447,7 +447,7 @@ ExitCode runInstanceCommand(CommandContext& ctx, const Cmd::InstanceCreate& cmd)
     }
 
     if (cmd.download) {
-        if (auto code = downloadInstanceFiles(ctx, instance, ExitCode::Conflict); code != ExitCode::OK) {
+        if (auto code = downloadInstanceFiles(ctx, instance, ExitCode::Network); code != ExitCode::OK) {
             return code;
         }
     }
