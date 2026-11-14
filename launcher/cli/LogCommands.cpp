@@ -338,6 +338,38 @@ ExitCode runLogCommand(CommandContext& ctx, const Cmd::LogRead& cmd)
     return ExitCode::OK;
 }
 
+Result<QString, QString> readLogUploadText(const QString& path)
+{
+    QString content;
+    if (path.endsWith(QLatin1String(".gz"))) {
+        // A gzipped log is decompressed before it is uploaded - the same
+        // reader that `log read` uses.
+        auto read = LogReader::read(path, 0, 0);
+        if (!read) {
+            return std::unexpected(read.error());
+        }
+        QStringList lines;
+        for (const auto& line : read.value().lines) {
+            lines.append(line.text);
+        }
+        content = lines.join(QLatin1Char('\n'));
+        if (!content.isEmpty()) {
+            content += QLatin1Char('\n');
+        }
+    } else {
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly)) {
+            return std::unexpected(file.errorString());
+        }
+        content = QString::fromUtf8(file.readAll());
+        if (file.error() != QFileDevice::NoError) {
+            return std::unexpected(file.errorString());
+        }
+        file.close();
+    }
+    return content;
+}
+
 ExitCode runLogCommand(CommandContext& ctx, const Cmd::LogUpload& cmd)
 {
     MinecraftInstance* instance = nullptr;
@@ -365,34 +397,12 @@ ExitCode runLogCommand(CommandContext& ctx, const Cmd::LogUpload& cmd)
         return code;
     }
 
-    QString content;
-    if (path.endsWith(QLatin1String(".gz"))) {
-        // A gzipped log is decompressed before it is uploaded - the same
-        // reader that `log read` uses.
-        auto read = LogReader::read(path, 0, 0);
-        if (!read) {
-            return outputError(QStringLiteral("log_not_read"),
-                               QStringLiteral("The log '%1' could not be read: %2").arg(path, read.error()),
-                               ExitCode::Ambiguous);
-        }
-        QStringList lines;
-        for (const auto& line : read.value().lines) {
-            lines.append(line.text);
-        }
-        content = lines.join(QLatin1Char('\n'));
-        if (!content.isEmpty()) {
-            content += QLatin1Char('\n');
-        }
-    } else {
-        QFile file(path);
-        if (!file.open(QIODevice::ReadOnly)) {
-            return outputError(QStringLiteral("log_not_read"),
-                               QStringLiteral("The log '%1' could not be read").arg(path),
-                               ExitCode::Ambiguous);
-        }
-        content = QString::fromUtf8(file.readAll());
-        file.close();
+    const auto read = readLogUploadText(path);
+    if (!read) {
+        return outputError(QStringLiteral("log_not_read"), QStringLiteral("The log '%1' could not be read: %2").arg(path, read.error()),
+                           ExitCode::Ambiguous);
     }
+    auto content = read.value();
 
     if (cmd.anonymize) {
         // The paste services anonymize the log themselves - the names of the

@@ -20,12 +20,14 @@
  */
 
 #include <QFile>
+#include <QFileInfo>
 #include <QTemporaryDir>
 #include <QTest>
 
 #include <GZip.h>
 #include <FileSystem.h>
 #include <logs/LogReader.h>
+#include "cli/LogCommands.h"
 
 namespace {
 
@@ -81,6 +83,33 @@ class LogReaderTest : public QObject {
     Q_OBJECT
 
    private slots:
+    void test_uploadDecompressesArchivedLogs()
+    {
+        QTemporaryDir dir;
+        const auto path = writeGzFile(dir.filePath("old.log.gz"), logContent(5));
+        QVERIFY(!path.isEmpty());
+        const auto upload = Cli::readLogUploadText(path);
+        QVERIFY(upload);
+        QCOMPARE(upload.value(), QString::fromUtf8(logContent(5)));
+    }
+
+    void test_regularFileReadErrorsAreNotEmptySuccess()
+    {
+#ifndef Q_OS_LINUX
+        QSKIP("Requires Linux procfs");
+#else
+        QTemporaryDir dir;
+        const auto path = dir.filePath("unreadable.log");
+        QVERIFY(QFile::link("/proc/self/mem", path));
+        QVERIFY(QFileInfo(path).isFile());
+        QVERIFY(!Cli::readLogUploadText(path));
+        for (const auto limits : { std::pair{ 0, 0 }, std::pair{ 5, 0 }, std::pair{ 0, 5 } }) {
+            const auto result = LogReader::read(path, limits.first, limits.second);
+            QVERIFY2(!result, "A read error was returned as empty successful content");
+        }
+#endif
+    }
+
     void test_readAll()
     {
         QTemporaryDir dir;

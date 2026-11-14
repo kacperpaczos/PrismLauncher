@@ -69,14 +69,25 @@ QStringList splitLines(const QByteArray& content)
     return lines;
 }
 
+Result<QByteArray, QString> readBlock(QFile& file, qint64 size)
+{
+    const auto block = file.read(size);
+    if (file.error() != QFileDevice::NoError) {
+        return std::unexpected(QStringLiteral("the log could not be read: %1").arg(file.errorString()));
+    }
+    return block;
+}
+
 /// The number of the line breaks in a part of a file.
-qint64 countNewlines(QFile& file, qint64 from, qint64 to)
+Result<qint64, QString> countNewlines(QFile& file, qint64 from, qint64 to)
 {
     qint64 count = 0;
-    file.seek(from);
+    if (!file.seek(from)) {
+        return std::unexpected(QStringLiteral("the log could not be seeked: %1").arg(file.errorString()));
+    }
     qint64 remaining = to - from;
     while (remaining > 0) {
-        const QByteArray block = file.read(qMin(g_BlockSize, remaining));
+        TRY_INTO(const auto block, readBlock(file, qMin(g_BlockSize, remaining)));
         if (block.isEmpty()) {
             break;
         }
@@ -92,14 +103,14 @@ qint64 countNewlines(QFile& file, qint64 from, qint64 to)
  * The file is read in blocks, so that a big log is never loaded into memory
  * as a whole.
  */
-Content readPlainHead(QFile& file, int head)
+Result<Content, QString> readPlainHead(QFile& file, int head)
 {
     Content content;
     QByteArray pending;
     qint64 number = 0;
 
-    while (!file.atEnd()) {
-        const QByteArray block = file.read(g_BlockSize);
+    while (true) {
+        TRY_INTO(const auto block, readBlock(file, g_BlockSize));
         if (block.isEmpty()) {
             break;
         }
@@ -139,10 +150,13 @@ Content readPlainHead(QFile& file, int head)
  * The file is read from its end in blocks, so that a big log is never loaded
  * into memory as a whole.
  */
-Content readPlainTail(QFile& file, int tail)
+Result<Content, QString> readPlainTail(QFile& file, int tail)
 {
     Content content;
     const qint64 size = file.size();
+    if (size == 0) {
+        return readPlainHead(file, tail);
+    }
 
     // The end of the file is read backwards until there are more line breaks
     // than the number of the lines that are wanted.
@@ -152,14 +166,16 @@ Content readPlainTail(QFile& file, int tail)
     while (position > 0 && breaks <= tail) {
         const qint64 chunk = qMin(g_BlockSize, position);
         position -= chunk;
-        file.seek(position);
-        const QByteArray block = file.read(chunk);
+        if (!file.seek(position)) {
+            return std::unexpected(QStringLiteral("the log could not be seeked: %1").arg(file.errorString()));
+        }
+        TRY_INTO(const auto block, readBlock(file, chunk));
         region.prepend(block);
         breaks += block.count('\n');
     }
 
     // The number of the lines that are in front of the region.
-    qint64 before = countNewlines(file, 0, position);
+    TRY_INTO(auto before, countNewlines(file, 0, position));
     if (position > 0) {
         // The region starts in the middle of a line - that line is not part of
         // the result.
@@ -184,14 +200,14 @@ Content readPlainTail(QFile& file, int tail)
 }
 
 /// Read all the lines of a plain log file.
-Content readPlainAll(QFile& file)
+Result<Content, QString> readPlainAll(QFile& file)
 {
     Content content;
     QByteArray pending;
     qint64 number = 0;
 
-    while (!file.atEnd()) {
-        const QByteArray block = file.read(g_BlockSize);
+    while (true) {
+        TRY_INTO(const auto block, readBlock(file, g_BlockSize));
         if (block.isEmpty()) {
             break;
         }

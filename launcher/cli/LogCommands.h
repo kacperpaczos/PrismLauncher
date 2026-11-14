@@ -26,10 +26,14 @@
 
 #include "cli/Commands.h"
 #include "cli/Output.h"
+#include "Result.h"
 
 class Application;
 
 namespace Cli {
+
+/// Read upload text, decompressing archived logs and propagating file errors.
+Result<QString, QString> readLogUploadText(const QString& path);
 
 ExitCode runLogCommand(CommandContext& ctx, const Cmd::LogList& cmd);
 ExitCode runLogCommand(CommandContext& ctx, const Cmd::LogRead& cmd);
