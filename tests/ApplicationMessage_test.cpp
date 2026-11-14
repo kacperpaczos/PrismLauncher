@@ -873,10 +873,14 @@ class ApplicationMessageTest : public QObject {
         Cli::setClientWorkingDir(QStringLiteral("/client/directory"));
         const Cli::Cmd::Status command;
         const auto request = ApplicationMessage::request(command, "cwd-test");
+        const auto legacy = ApplicationMessage::fromCliCommand(Cli::Cmd::ProcessURI{ .uri = "relative.zip" });
         Cli::setClientWorkingDir(previous);
         ApplicationMessage decoded;
         QVERIFY(decoded.parse(request.serialize()));
         QCOMPARE(decoded.clientWorkingDir, QStringLiteral("/client/directory"));
+        QVERIFY(decoded.parse(legacy.serialize()));
+        QCOMPARE(decoded.clientWorkingDir, QStringLiteral("/client/directory"));
+        QCOMPARE(decoded.args.value("uri"), QStringLiteral("relative.zip"));
         QCOMPARE(Cli::resolveClientPath("https://example.invalid/pack.zip"), QStringLiteral("https://example.invalid/pack.zip"));
         QVERIFY(!decoded.parse(R"({"command":"status","cwd":"relative"})"));
     }

@@ -1429,6 +1429,7 @@ ApplicationMessage ApplicationMessage::fromCliCommand(const Cli::Command& cmd)
     } serializer{};
 
     std::visit(serializer, cmd);
+    serializer.message.clientWorkingDir = Cli::clientWorkingDir();
     return serializer.message;
 }
 
@@ -1437,7 +1438,6 @@ ApplicationMessage ApplicationMessage::request(const Cli::Command& cmd, const QS
     auto message = fromCliCommand(cmd);
     message.type = ApplicationMessageType::Request;
     message.requestId = requestId;
-    message.clientWorkingDir = Cli::clientWorkingDir();
     return message;
 }
 

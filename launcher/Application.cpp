@@ -1466,7 +1466,10 @@ Cli::ExitCode Application::processCommands(const std::vector<Cli::Command>& cmds
                 return;
             }
         }
-        void operator()(const Cli::Cmd::ProcessURI& uri) { toProcessURIs.append(normalizeImportUrl(QString::fromStdString(uri.uri))); }
+        void operator()(const Cli::Cmd::ProcessURI& uri)
+        {
+            toProcessURIs.append(normalizeImportUrl(Cli::resolveClientPath(QString::fromStdString(uri.uri))));
+        }
         void operator()(const Cli::Cmd::Alive& alive) const
         {
             auto path = alive.path / Cli::g_liveCheckFile;
