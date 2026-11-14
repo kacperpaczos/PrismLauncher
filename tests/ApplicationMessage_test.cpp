@@ -39,6 +39,16 @@ class ApplicationMessageTest : public QObject {
     Q_OBJECT
 
    private slots:
+    void test_rejectsMalformedRequestFields()
+    {
+        for (const auto& input : { R"({"type":"unknown","command":"status"})", R"({"type":3,"command":"status"})", R"({"command":42})",
+                                   R"({"command":"status","requestId":false})", R"({"command":"status","args":[]})",
+                                   R"({"command":"status","args":{"instance":42}})" }) {
+            ApplicationMessage message;
+            QVERIFY2(!message.parse(input), input);
+        }
+    }
+
     void test_modList()
     {
         const Cli::Cmd::ModList cmd{

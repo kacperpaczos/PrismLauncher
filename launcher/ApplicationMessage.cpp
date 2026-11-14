@@ -187,6 +187,25 @@ Result<> ApplicationMessage::parse(const QByteArray& input)
 {
     TRY_INTO(const auto& root, Json::requireObject(input, "ApplicationMessage"))
 
+    for (const auto* key : { "type", "requestId", "command" }) {
+        if (root.contains(key) && !root.value(key).isString()) {
+            return std::unexpected(QStringLiteral("Invalid IPC string field: %1").arg(key));
+        }
+    }
+    const auto kind = root.value("type").toString();
+    if (!kind.isEmpty() && kind != "request" && kind != "accepted" && kind != "response") {
+        return std::unexpected(QStringLiteral("Unknown IPC message type"));
+    }
+    if (root.contains("args") && !root.value("args").isObject()) {
+        return std::unexpected(QStringLiteral("Invalid IPC arguments"));
+    }
+    const auto arguments = root.value("args").toObject();
+    for (auto it = arguments.begin(); it != arguments.end(); ++it) {
+        if (!it.value().isString()) {
+            return std::unexpected(QStringLiteral("Invalid IPC argument: %1").arg(it.key()));
+        }
+    }
+
     // The messages of the first version of the protocol have no type - they
     // are requests.
     const QString messageType = root.value("type").toString();
