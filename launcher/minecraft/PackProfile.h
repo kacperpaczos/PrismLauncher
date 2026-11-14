@@ -103,6 +103,7 @@ class PackProfile : public QAbstractListModel {
     bool revertToBase(int index);
 
     /// reload the list, reload all components, resolve dependencies
+    // False is no policy request: GUI callers may join an unattended update.
     Result<> reload(Net::Mode netmode, bool unattended = false);
 
     // reload all components, resolve dependencies
@@ -153,6 +154,9 @@ class PackProfile : public QAbstractListModel {
     void invalidateLaunchProfile();
 
     bool updateLatestMinecraft(bool onlyRelease = true);
+
+   protected:
+    virtual ComponentUpdateTask* createUpdateTask(Net::Mode netmode);
 
    private:
     void scheduleSave();

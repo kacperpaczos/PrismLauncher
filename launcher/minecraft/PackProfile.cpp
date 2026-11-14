@@ -331,7 +331,7 @@ Result<> PackProfile::reload(Net::Mode netmode, bool unattended)
 {
     // Do not reload when the update/resolve task is running. It is in control.
     if (d->m_updateTask) {
-        if (!d->m_updateTask->setUnattended(unattended)) {
+        if (unattended && !d->m_updateTask->setUnattended(true)) {
             return std::unexpected(QStringLiteral("Cannot adopt an interactive component update already in progress."));
         }
         if (d->m_updateTask->netMode() == netmode) {
@@ -363,9 +363,14 @@ Task::Ptr PackProfile::getCurrentTask()
     return d->m_updateTask;
 }
 
+ComponentUpdateTask* PackProfile::createUpdateTask(Net::Mode netmode)
+{
+    return new ComponentUpdateTask(ComponentUpdateTask::Mode::Resolution, netmode, this);
+}
+
 void PackProfile::resolve(Net::Mode netmode, bool unattended)
 {
-    auto updateTask = new ComponentUpdateTask(ComponentUpdateTask::Mode::Resolution, netmode, this);
+    auto updateTask = createUpdateTask(netmode);
     updateTask->setUnattended(unattended);
     d->m_updateTask.reset(updateTask);
     connect(updateTask, &ComponentUpdateTask::succeeded, this, &PackProfile::updateSucceeded);

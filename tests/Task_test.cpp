@@ -253,10 +253,60 @@ class TestJavaInstall : public AutoInstallJava {
     void executeTask() override {}
 };
 
+class JoiningPackProfile : public PackProfile {
+   public:
+    using PackProfile::PackProfile;
+
+   protected:
+    ComponentUpdateTask* createUpdateTask(Net::Mode mode) override
+    {
+        return new IdleAbortWrapper<ComponentUpdateTask>(ComponentUpdateTask::Mode::Resolution, mode, this);
+    }
+};
+
 class TaskTest : public QObject {
     Q_OBJECT
 
    private slots:
+    void test_attendedProfileReloadJoinsUnattendedUpdate()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        INISettingsObject globals(dir.filePath("global.cfg"));
+        for (const auto* name :
+             { "ShowGameTime", "RecordGameTime", "PreLoadCommand", "PreLaunchCommand", "WrapperCommand", "PostExitCommand", "ShowConsole",
+               "AutoCloseConsole", "ShowConsoleOnError", "LogPrePostOutput", "ConsoleMaxLines", "ConsoleOverflowStop" }) {
+            globals.registerSetting(name, false);
+        }
+        auto settings = std::make_unique<INISettingsObject>(dir.filePath("instance.cfg"));
+        settings->registerSetting("UseLatestMinecraftVersion", false);
+        EnvironmentlessInstance instance(&globals, std::move(settings), dir.path());
+        JoiningPackProfile profile(&instance);
+        profile.resolve(Net::Mode::Offline, true);
+        auto task = profile.getCurrentTask();
+        QVERIFY(task && task->isRunning() && task->isUnattended());
+        QVERIFY(profile.reload(Net::Mode::Offline));
+        QCOMPARE(profile.getCurrentTask(), task);
+        QVERIFY(task->isUnattended());
+        QVERIFY(task->abort());
+    }
+
+    void test_attendedCompositeJoinsUnattendedChild()
+    {
+        auto child = makeShared<SharedMetadataTask>();
+        QVERIFY(child->setUnattended(true));
+        child->start();
+        SequentialTask parent;
+        QVERIFY(parent.addTask(child));
+        parent.start();
+        QTRY_VERIFY(!parent.getStepProgress().isEmpty());
+        QVERIFY(parent.isRunning());
+        QVERIFY(child->isUnattended());
+        child->complete();
+        QTRY_VERIFY(parent.wasSuccessful());
+        QCOMPARE(child->startAttempts, 1);
+    }
+
     void test_emptyMetadataEnrichmentNeedsNoNetwork()
     {
         QHash<QString, Resource*> resources;
@@ -376,10 +426,12 @@ class TaskTest : public QObject {
         QTest::addColumn<bool>("cached");
         QTest::addColumn<bool>("metadataSucceeds");
         QTest::addColumn<bool>("cancel");
-        QTest::newRow("cache-miss-success") << false << true << false;
-        QTest::newRow("cache-miss-failure") << false << false << false;
-        QTest::newRow("already-cached") << true << true << false;
-        QTest::newRow("cancel-pending-load") << false << false << true;
+        QTest::addColumn<bool>("sharedUnattended");
+        QTest::newRow("cache-miss-success") << false << true << false << false;
+        QTest::newRow("cache-miss-failure") << false << false << false << false;
+        QTest::newRow("already-cached") << true << true << false << false;
+        QTest::newRow("cancel-pending-load") << false << false << true << false;
+        QTest::newRow("attended-joins-unattended") << false << false << false << true;
     }
 
     void test_offlineMetadataCacheMiss()
@@ -387,6 +439,7 @@ class TaskTest : public QObject {
         QFETCH(bool, cached);
         QFETCH(bool, metadataSucceeds);
         QFETCH(bool, cancel);
+        QFETCH(bool, sharedUnattended);
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
         INISettingsObject globals(dir.filePath("global.cfg"));
@@ -410,7 +463,11 @@ class TaskTest : public QObject {
         }
         profile->appendComponent(component);
         OfflineComponentLoadTask operation(profile);
-        QVERIFY(operation.setUnattended(true));
+        QVERIFY(operation.setUnattended(!sharedUnattended));
+        if (sharedUnattended) {
+            QVERIFY(operation.metadata->setUnattended(true));
+            operation.metadata->start();
+        }
         if (!cached) {
             connect(operation.metadata.get(), &Task::succeeded, &operation, [component, payload] { component->m_file = payload; });
         }

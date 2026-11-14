@@ -207,7 +207,7 @@ void ComponentUpdateTask::loadComponents()
             result = singleResult;
         }
         if (loadTask) {
-            if (!loadTask->setUnattended(isUnattended())) {
+            if (isUnattended() && !loadTask->setUnattended(true)) {
                 emitFailedWithCode(FailureCode::PolicyConflict, tr("Cannot adopt an interactive metadata load already in progress."));
                 return;
             }

@@ -58,7 +58,7 @@ auto ConcurrentTask::getStepProgress() const -> TaskStepProgressList
 
 bool ConcurrentTask::addTask(Task::Ptr task)
 {
-    if (!task || !task->setUnattended(isUnattended())) {
+    if (!task || (isUnattended() && !task->setUnattended(true))) {
         return false;
     }
     m_queue.append(task);
@@ -196,7 +196,7 @@ void ConcurrentTask::executeNextSubTask()
 
 void ConcurrentTask::startSubTask(Task::Ptr next)
 {
-    if (!next->setUnattended(isUnattended())) {
+    if (isUnattended() && !next->setUnattended(true)) {
         // Record the rejected child, but do not cancel an unrelated operation.
         m_done.insert(next.get(), next);
         m_failed.insert(next.get(), next);
