@@ -39,6 +39,8 @@
 
 #pragma once
 
+#include <QJsonArray>
+
 #include <QAbstractListModel>
 
 #include <QList>
@@ -104,10 +106,10 @@ class PackProfile : public QAbstractListModel {
 
     /// reload the list, reload all components, resolve dependencies
     // False is no policy request: GUI callers may join an unattended update.
-    Result<> reload(Net::Mode netmode, bool unattended = false);
+    Result<> reload(Net::Mode netmode, bool unattended = false, Task::Ptr* resolution = nullptr);
 
     // reload all components, resolve dependencies
-    void resolve(Net::Mode netmode, bool unattended = false);
+    Task::Ptr resolve(Net::Mode netmode, bool unattended = false);
 
     /// get current running task...
     Task::Ptr getCurrentTask();
@@ -119,7 +121,11 @@ class PackProfile : public QAbstractListModel {
 
     QString getComponentVersion(const QString& uid) const;
 
-    bool setComponentVersion(const QString& uid, const QString& version, bool important = false, bool unattended = false);
+    bool setComponentVersion(const QString& uid,
+                             const QString& version,
+                             bool important = false,
+                             bool unattended = false,
+                             Task::Ptr* resolution = nullptr);
 
     bool installEmpty(const QString& uid, const QString& name);
 
@@ -127,6 +133,16 @@ class PackProfile : public QAbstractListModel {
 
     /// if there is a save scheduled, do it now.
     void saveNow();
+
+    struct UpdateSnapshot {
+        QJsonArray components;
+        QMap<QString, QByteArray> patches;
+        bool savePending = false;
+    };
+    /// Suspend automatic writes until this edit is either restored or committed.
+    Result<UpdateSnapshot> beginUpdate();
+    Result<> restoreUpdate(const UpdateSnapshot& snapshot);
+    void commitUpdate();
 
     /// helper method, returns RuntimeContext of instance
     RuntimeContext runtimeContext();

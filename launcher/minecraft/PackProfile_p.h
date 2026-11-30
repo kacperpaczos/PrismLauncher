@@ -21,6 +21,7 @@ struct PackProfileData {
     ComponentContainer components;
     ComponentIndex componentIndex;
     bool dirty = false;
+    bool saveSuspended = false;
     QTimer m_saveTimer;
     shared_qobject_ptr<ComponentUpdateTask> m_updateTask;
     bool loaded = false;

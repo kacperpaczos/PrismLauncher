@@ -240,6 +240,65 @@ void PackProfile::saveNow()
     }
 }
 
+Result<PackProfile::UpdateSnapshot> PackProfile::beginUpdate()
+{
+    UpdateSnapshot snapshot;
+    snapshot.savePending = d->dirty;
+    for (const auto& component : d->components) {
+        snapshot.components.append(componentToJsonV1(component));
+        const auto path = component->getFilename();
+        if (QFile::exists(path)) {
+            TRY_INTO(auto bytes, FS::read(path));
+            snapshot.patches.insert(path, bytes);
+        }
+    }
+    d->saveSuspended = true;
+    d->m_saveTimer.stop();
+    return snapshot;
+}
+
+Result<> PackProfile::restoreUpdate(const UpdateSnapshot& snapshot)
+{
+    ComponentContainer restored;
+    for (const auto& value : snapshot.components) {
+        TRY_INTO(auto component, componentFromJsonV1(this, value.toObject()));
+        component->m_cachedVolatile = value.toObject().value("cachedVolatile").toBool();
+        restored.append(component);
+    }
+    for (auto it = snapshot.patches.begin(); it != snapshot.patches.end(); ++it) {
+        if (auto current = FS::read(it.key()); current && *current == it.value())
+            continue;
+        QSaveFile patch(it.key());
+        if (!patch.open(QIODevice::WriteOnly) || patch.write(it.value()) != it.value().size() || !patch.commit()) {
+            return std::unexpected(tr("Could not restore component patch %1").arg(it.key()));
+        }
+    }
+    beginResetModel();
+    for (const auto& component : d->components) {
+        disconnect(component.get(), nullptr, this, nullptr);
+    }
+    d->components = std::move(restored);
+    d->componentIndex.clear();
+    for (const auto& component : d->components) {
+        d->componentIndex.insert(component->m_uid, component);
+        connect(component.get(), &Component::dataChanged, this, &PackProfile::componentDataChanged);
+    }
+    d->dirty = snapshot.savePending;
+    d->saveSuspended = false;
+    d->m_saveTimer.stop();
+    if (d->dirty)
+        d->m_saveTimer.start();
+    endResetModel();
+    invalidateLaunchProfile();
+    return {};
+}
+
+void PackProfile::commitUpdate()
+{
+    d->saveSuspended = false;
+    saveNow();
+}
+
 bool PackProfile::saveIsScheduled() const
 {
     return d->dirty;
@@ -286,6 +345,9 @@ QString PackProfile::patchFilePathForUid(const QString& uid) const
 
 bool PackProfile::save_internal()
 {
+    if (d->saveSuspended) {
+        return false;
+    }
     qDebug() << d->m_instance->name() << "|" << "Component list save performed now";
     auto filename = componentsFilePath();
     if (savePackProfile(filename, d->components)) {
@@ -327,7 +389,7 @@ Result<> PackProfile::load()
     return {};
 }
 
-Result<> PackProfile::reload(Net::Mode netmode, bool unattended)
+Result<> PackProfile::reload(Net::Mode netmode, bool unattended, Task::Ptr* resolution)
 {
     // Do not reload when the update/resolve task is running. It is in control.
     if (d->m_updateTask) {
@@ -335,6 +397,8 @@ Result<> PackProfile::reload(Net::Mode netmode, bool unattended)
             return std::unexpected(QStringLiteral("Cannot adopt an interactive component update already in progress."));
         }
         if (d->m_updateTask->netMode() == netmode) {
+            if (resolution)
+                *resolution = d->m_updateTask;
             return {};
         }
 
@@ -354,7 +418,9 @@ Result<> PackProfile::reload(Net::Mode netmode, bool unattended)
     if (auto result = load(); !result) {
         return result;
     }
-    resolve(netmode, unattended);
+    auto task = resolve(netmode, unattended);
+    if (resolution)
+        *resolution = task;
     return {};
 }
 
@@ -368,7 +434,7 @@ ComponentUpdateTask* PackProfile::createUpdateTask(Net::Mode netmode)
     return new ComponentUpdateTask(ComponentUpdateTask::Mode::Resolution, netmode, this);
 }
 
-void PackProfile::resolve(Net::Mode netmode, bool unattended)
+Task::Ptr PackProfile::resolve(Net::Mode netmode, bool unattended)
 {
     auto updateTask = createUpdateTask(netmode);
     updateTask->setUnattended(unattended);
@@ -376,7 +442,9 @@ void PackProfile::resolve(Net::Mode netmode, bool unattended)
     connect(updateTask, &ComponentUpdateTask::succeeded, this, &PackProfile::updateSucceeded);
     connect(updateTask, &ComponentUpdateTask::failed, this, &PackProfile::updateFailed);
     connect(updateTask, &ComponentUpdateTask::aborted, this, [this] { updateFailed(tr("Aborted")); });
-    d->m_updateTask->start();
+    auto task = d->m_updateTask;
+    task->start();
+    return task;
 }
 
 void PackProfile::updateSucceeded()
@@ -985,7 +1053,7 @@ std::shared_ptr<LaunchProfile> PackProfile::getProfile() const
     return d->m_profile;
 }
 
-bool PackProfile::setComponentVersion(const QString& uid, const QString& version, bool important, bool unattended)
+bool PackProfile::setComponentVersion(const QString& uid, const QString& version, bool important, bool unattended, Task::Ptr* resolution)
 {
     auto iter = d->componentIndex.find(uid);
     if (iter != d->componentIndex.end()) {
@@ -999,7 +1067,9 @@ bool PackProfile::setComponentVersion(const QString& uid, const QString& version
 
             if (important) {
                 component->setUpdateAction(UpdateAction{ UpdateActionImportantChanged{ oldVersion } });
-                resolve(Net::Mode::Online, unattended);
+                auto task = resolve(Net::Mode::Online, unattended);
+                if (resolution)
+                    *resolution = task;
             }
 
             return true;

@@ -31,6 +31,8 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QPointer>
+#include <QScopeGuard>
 #include <QJsonValue>
 
 #include "Application.h"
@@ -60,25 +62,32 @@ constexpr auto g_MinecraftUid = "net.minecraft";
  * Resolve the components of the profile of an instance and wait for it, so
  * that the versions of the components are known.
  */
-ExitCode resolveProfile(PackProfile* profile)
+Result<void, TaskError> resolveProfileTask(PackProfile* profile, Task::Ptr task = Task::Ptr{})
 {
     if (!profile) {
-        return outputError(QStringLiteral("no_profile"),
-                           QStringLiteral("The instance has no component profile"),
-                           ExitCode::Generic);
+        return std::unexpected(TaskError{ Task::FailureCode::InvalidTask, QStringLiteral("The instance has no component profile") });
     }
-    if (!profile->getCurrentTask()) {
-        profile->resolve(Net::Mode::Online, true);
+    if (!task)
+        task = profile->getCurrentTask();
+    if (!task)
+        task = profile->resolve(Net::Mode::Online, true);
+    if (!task) {
+        return std::unexpected(TaskError{ Task::FailureCode::InvalidTask, QStringLiteral("Component resolution did not return a task") });
     }
-    if (auto task = profile->getCurrentTask(); task) {
-        if (auto result = runUnattendedTask(task, g_ResolveTimeoutMs); !result) {
-            const auto failure = taskFailure("network_error", result.error(), ExitCode::Network);
-            return outputError(failure.code,
-                               QStringLiteral("The components of the instance could not be resolved: %1").arg(result.error().message),
-                               failure.exitCode);
-        }
-    }
-    return ExitCode::OK;
+    return runUnattendedTask(task, g_ResolveTimeoutMs);
+}
+
+ExitCode reportProfileFailure(const TaskError& error)
+{
+    const auto failure = taskFailure("network_error", error, ExitCode::Network);
+    return outputError(failure.code, QStringLiteral("The components of the instance could not be resolved: %1").arg(error.message),
+                       failure.exitCode);
+}
+
+ExitCode resolveProfile(PackProfile* profile)
+{
+    auto result = resolveProfileTask(profile);
+    return result ? ExitCode::OK : reportProfileFailure(result.error());
 }
 
 /// The Minecraft version of an instance.
@@ -247,6 +256,30 @@ ExitCode runVersionCommand(CommandContext& ctx, const Cmd::VersionChangeMc& cmd)
     }
 
     // The version has to exist, otherwise the instance would be broken.
+    auto* profile = instance->getPackProfile();
+    if (!profile)
+        return outputError("no_profile", "The instance has no component profile", ExitCode::Generic);
+    auto snapshot = profile->beginUpdate();
+    if (!snapshot)
+        return outputError("profile_not_saved", snapshot.error(), ExitCode::Generic);
+    bool finalized = false;
+    const QPointer<PackProfile> guardedProfile(profile);
+    const auto restoreSnapshot = [guardedProfile, saved = *snapshot] {
+        if (guardedProfile) {
+            if (auto restored = guardedProfile->restoreUpdate(saved); !restored)
+                qWarning() << restored.error();
+        }
+    };
+    const auto rollback = qScopeGuard([&] {
+        if (finalized)
+            return;
+        if (auto pending = profile->getCurrentTask(); pending && pending->isRunning()) {
+            QObject::connect(pending.get(), &Task::finished, profile, restoreSnapshot);
+        } else {
+            restoreSnapshot();
+        }
+    });
+
     auto loaded = fetchVersionList(ctx, QString::fromLatin1(g_MinecraftUid));
     if (!loaded) {
         const bool unavailable = loaded.error().code == Task::FailureCode::InvalidTask;
@@ -261,14 +294,22 @@ ExitCode runVersionCommand(CommandContext& ctx, const Cmd::VersionChangeMc& cmd)
                            ExitCode::NotFound);
     }
 
-    loadProfile(instance);
-    auto* profile = instance->getPackProfile();
-    if (!profile) {
-        return outputError(QStringLiteral("no_profile"),
-                           QStringLiteral("The instance has no component profile"),
-                           ExitCode::Generic);
+    Task::Ptr resolution;
+    if (!profile->setComponentVersion(QString::fromLatin1(g_MinecraftUid), cmd.version, /*important=*/true, /*unattended=*/true,
+                                      &resolution)) {
+        return outputError(QStringLiteral("version_change_failed"),
+                           QStringLiteral("The Minecraft version of the instance could not be changed"), ExitCode::Conflict);
     }
 
+    if (auto result = resolveProfileTask(profile, resolution); !result) {
+        if (!resolution || !resolution->isRunning()) {
+            const auto restored = profile->restoreUpdate(*snapshot);
+            finalized = true;
+            if (!restored)
+                return outputError("rollback_failed", restored.error(), ExitCode::Generic);
+        }
+        return reportProfileFailure(result.error());
+    }
     // The Java version of the instance is not known anymore when the
     // Minecraft version changes, so the instance falls back to the automatic
     // Java of the launcher - the same way the version page of the GUI does
@@ -284,16 +325,8 @@ ExitCode runVersionCommand(CommandContext& ctx, const Cmd::VersionChangeMc& cmd)
         settings->set(QStringLiteral("UseLatestMinecraftVersion"), false);
     }
 
-    if (!profile->setComponentVersion(QString::fromLatin1(g_MinecraftUid), cmd.version, /*important=*/true, /*unattended=*/true)) {
-        return outputError(QStringLiteral("version_change_failed"),
-                           QStringLiteral("The Minecraft version of the instance could not be changed"),
-                           ExitCode::Conflict);
-    }
-
-    if (auto code = resolveProfile(profile); code != ExitCode::OK) {
-        return code;
-    }
-    profile->saveNow();
+    profile->commitUpdate();
+    finalized = true;
 
     QJsonObject out;
     out.insert(QStringLiteral("instance"), cmd.id);
@@ -485,12 +518,13 @@ ExitCode runVersionCommand(CommandContext& ctx, const Cmd::VersionReinstall& cmd
 
     // The components of the instance are loaded again, so the metadata of the
     // components is fetched from the network.
-    if (auto result = profile->reload(Net::Mode::Online, true); !result) {
+    Task::Ptr metadata;
+    if (auto result = profile->reload(Net::Mode::Online, true, &metadata); !result) {
         return outputError(QStringLiteral("network_error"),
                            QStringLiteral("The components of the instance could not be loaded: %1").arg(result.error()),
                            ExitCode::Network);
     }
-    if (auto task = profile->getCurrentTask(); task) {
+    if (auto task = metadata; task) {
         if (auto result = runUnattendedTask(task, g_ResolveTimeoutMs); !result) {
             const auto failure = taskFailure("network_error", result.error(), ExitCode::Network);
             return outputError(failure.code,
